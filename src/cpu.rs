@@ -4,6 +4,18 @@ use bitfield_struct::bitfield;
 use log::{debug, trace};
 use crate::{bus::Bus, cpu_arithmetic::{perform_ADC_to_A, perform_ADD_to_A, perform_SUB_from_A}, opcode_parser::{Opcode, OpcodeFile}};
 
+/*
+    the number between 0-7 corresponding to the registers or [hl]
+        0	1	2	3	4	5	6	    7
+    r8	b	c	d	e	h	l	[hl]    a
+*/
+#[derive(Debug, Clone, Copy)]
+pub struct R8(u8);
+impl R8 {
+    pub fn from_mask(val: u8, mask: u8) -> Self {
+        return R8((val & mask) >> mask.trailing_zeros());
+    }
+}
 
 #[bitfield(u8)]
 pub struct Freg {
@@ -34,8 +46,8 @@ pub enum MicroOp {
     InstantWrite,
     InstantRead(u8),*/
 
-    ReadFromHLPointerIntoR8(u8),
-    WriteToHLPointerFromR8(u8),
+    ReadFromHLPointerIntoR8(R8),
+    WriteToHLPointerFromR8(R8),
     ReadByteIntoNonHLR8(u8),
     BufferCurrentByte,
     WriteBufferToHLPointer,
@@ -272,9 +284,9 @@ impl<'a> CPU<'a> {
                 //return OpResult::default();
             }
             else {
-                let dest = (instr & 0b0011_1000) >> 3;
-                let src = instr & 0b0000_0111;
-                trace!("From: {:#04X} to {:#04X}", src, dest);
+                let dest = R8::from_mask(instr, 0b0011_1000); // (instr & 0b0011_1000) >> 3;
+                let src = R8::from_mask(instr, 0b0000_0111); // instr & 0b0000_0111;
+                trace!("From: {:#04X} to {:#04X}", src.0, dest.0);
                 // [hl] not instant, need 1 more cycle
                 let micro_op1 = self.read_from_r8(src);
                 match micro_op1 {
@@ -311,17 +323,17 @@ impl<'a> CPU<'a> {
             trace!("8-bit arithmetic block");
             if ((instr & 0b1111_1000) >> 3) == 0x10 {
                 trace!("ADD r8");
-                let reg = instr & 0b0000_0111;
+                let reg = R8::from_mask(instr, 0b0000_0111); // instr & 0b0000_0111;
                 return self.read_r8_and_do_something(reg, perform_ADD_to_A);
             }
             else if ((instr & 0b1111_1000) >> 3) == 0x11 {
                 trace!("ADC r8");
-                let reg = instr & 0b0000_0111;
+                let reg = R8::from_mask(instr, 0b0000_0111); // instr & 0b0000_0111;
                 return self.read_r8_and_do_something(reg, perform_ADC_to_A);
             }
             else if ((instr & 0b1111_1000) >> 3) == 0x12 {
                 trace!("SUB r8");
-                let reg = instr & 0b0000_0111;
+                let reg = R8::from_mask(instr, 0b0000_0111); // instr & 0b0000_0111;
                 return self.read_r8_and_do_something(reg, perform_SUB_from_A);
             }
             else {
@@ -401,40 +413,35 @@ impl<'a> CPU<'a> {
 
 
 
-    pub fn read_from_r8(&self, reg: u8) -> MicroOpR8Read {
+    pub fn read_from_r8(&self, reg: R8) -> MicroOpR8Read {
         match reg {
-            0 => MicroOpR8Read::InstantRead(self.b),
-            1 => MicroOpR8Read::InstantRead(self.c),
-            2 => MicroOpR8Read::InstantRead(self.d),
-            3 => MicroOpR8Read::InstantRead(self.e),
-            4 => MicroOpR8Read::InstantRead(self.h),
-            5 => MicroOpR8Read::InstantRead(self.l),
-            6 => MicroOpR8Read::ReadFromHL,
-            7 => MicroOpR8Read::InstantRead(self.a),
+            R8(0) => MicroOpR8Read::InstantRead(self.b),
+            R8(1) => MicroOpR8Read::InstantRead(self.c),
+            R8(2) => MicroOpR8Read::InstantRead(self.d),
+            R8(3) => MicroOpR8Read::InstantRead(self.e),
+            R8(4) => MicroOpR8Read::InstantRead(self.h),
+            R8(5) => MicroOpR8Read::InstantRead(self.l),
+            R8(6) => MicroOpR8Read::ReadFromHL,
+            R8(7) => MicroOpR8Read::InstantRead(self.a),
             _ => panic!("reg number too high")
         }
     }
 
-    pub fn write_to_r8(&mut self, reg: u8, val: u8) -> MicroOpR8Write {
+    pub fn write_to_r8(&mut self, reg: R8, val: u8) -> MicroOpR8Write {
         match reg {
-            0 => {self.b = val; return MicroOpR8Write::InstantWrite;},
-            1 => {self.c = val; return MicroOpR8Write::InstantWrite;},
-            2 => {self.d = val; return MicroOpR8Write::InstantWrite;},
-            3 => {self.e = val; return MicroOpR8Write::InstantWrite;},
-            4 => {self.h = val; return MicroOpR8Write::InstantWrite;},
-            5 => {self.l = val; return MicroOpR8Write::InstantWrite;},
-            6 => return MicroOpR8Write::WriteToHL,
-            7 => {self.a = val; return MicroOpR8Write::InstantWrite;},
+            R8(0) => {self.b = val; return MicroOpR8Write::InstantWrite;},
+            R8(1) => {self.c = val; return MicroOpR8Write::InstantWrite;},
+            R8(2) => {self.d = val; return MicroOpR8Write::InstantWrite;},
+            R8(3) => {self.e = val; return MicroOpR8Write::InstantWrite;},
+            R8(4) => {self.h = val; return MicroOpR8Write::InstantWrite;},
+            R8(5) => {self.l = val; return MicroOpR8Write::InstantWrite;},
+            R8(6) => return MicroOpR8Write::WriteToHL,
+            R8(7) => {self.a = val; return MicroOpR8Write::InstantWrite;},
             _ => panic!("reg number too high")
         }
     }
 
-    /*
-        reg: the number between 0-7 corresponding to the registers or [hl]
-            0	1	2	3	4	5	6	    7
-        r8	b	c	d	e	h	l	[hl]    a
-     */
-    pub fn read_r8_and_do_something(&mut self, reg: u8, func: fn(&mut CPU, u8) -> OpResult) -> OpResult {
+    pub fn read_r8_and_do_something(&mut self, reg: R8, func: fn(&mut CPU, u8) -> OpResult) -> OpResult {
         let micro_op = self.read_from_r8(reg);
         match micro_op {
             MicroOpR8Read::InstantRead(val) => {
