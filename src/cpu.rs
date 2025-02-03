@@ -1,0 +1,569 @@
+use std::{collections::VecDeque, fmt::Display};
+
+use bitfield_struct::bitfield;
+use log::{debug, trace};
+use crate::{bus::Bus, cpu_arithmetic::{perform_ADC_to_A, perform_ADD_to_A, perform_SUB_from_A}, opcode_parser::{Opcode, OpcodeFile}};
+
+
+#[bitfield(u8)]
+pub struct Freg {
+    #[bits(4)]
+    pub other: u8,
+    pub c: bool,
+    pub h: bool,
+    pub n: bool,
+    pub z: bool,
+}
+
+impl Display for Freg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "0b{}{}{}{}{:04b}", 
+            self.z() as u8, 
+            self.n() as u8, 
+            self.h() as u8, 
+            self.c() as u8, 
+            self.other() as u8, 
+        )
+    }
+}
+
+#[derive(Debug)]
+pub enum MicroOp {
+    /*WriteLater(u16, u8),
+    ReadLater(u16),
+    InstantWrite,
+    InstantRead(u8),*/
+
+    ReadFromHLPointerIntoR8(u8),
+    WriteToHLPointerFromR8(u8),
+    ReadByteIntoNonHLR8(u8),
+    BufferCurrentByte,
+    WriteBufferToHLPointer,
+    //AddHLPointerToA,
+    ReadFromHLPointerAndDoSomething(fn(&mut CPU, u8) -> OpResult),
+}
+
+// TODO refactor into read and write separately
+#[derive(Debug)]
+pub enum MicroOpR8 {
+    InstantWrite,
+    InstantRead(u8),
+    ReadFromHL,
+    WriteToHL
+}
+
+#[derive(Debug)]
+pub enum CurrentInstruction {
+    Unprefixed(u8),
+    CBPrefixed(u8)
+}
+
+#[derive(Debug)]
+pub struct OpResult {
+    pub incr_pc: u8,
+    pub queue_micro_op: Vec<MicroOp>,
+    pub incr_cycle: u8,
+}
+impl Default for OpResult {
+    fn default() -> Self {
+        Self { incr_pc: 1, queue_micro_op: vec![], incr_cycle: 4 }
+    }
+}
+
+
+#[derive(Debug)]
+pub struct CPU<'a> {
+    pub a: u8,
+    pub f: Freg,
+    pub b: u8,
+    pub c: u8,
+    pub d: u8,
+    pub e: u8,
+    pub h: u8,
+    pub l: u8,
+
+    pub sp: u16,
+    pub pc: u16,
+
+    pub bus: &'a mut Bus,
+    pub opcodes: &'a OpcodeFile,
+
+    // cpu only acts when it is 0
+    // represents the duration of operations cycles in the real hardware
+    // set at first and then constantly decrements
+    //pub wait_tick_count: u8,
+
+    // when true, signals that cpu should fetch instr infos on this cycle
+    // when false, cpu will wait for wait_tick_count before executing instr
+    //pub fetch_instr_flag: bool,
+
+    pub micro_op_queue: VecDeque<MicroOp>,
+
+    pub current_instr: CurrentInstruction,
+    pub instr_additional_bytes: Vec<u8>,
+
+    // flag used when the prefix byte is encoutered to signal that next byte is a CB instruction
+    // this flag shouldn't be used any further, current_instr should be used for prefix/non-prefix information
+    pub current_is_cb_prefixed: bool,
+}
+
+impl<'a> Display for CPU<'a> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, 
+            "\na: {:#04X} f: {}\t\tb: {:#04X} c: {:#04X}\t\td: {:#04X} e: {:#04X}\t\th: {:#04X} l: {:#04X}\nsp: {:#06X} pc: {:#06X}"
+        , self.a, self.f, self.b, self.c, self.d, self.e, self.h, self.l,
+        self.sp, self.pc)
+    }
+}
+
+impl<'a> CPU<'a> {
+    pub fn new(bus: &'a mut Bus, opcode_file: &'a OpcodeFile) -> Self {
+        return CPU {
+            a: 0, f: Freg::default(),
+            b: 0, c: 0,
+            d: 0, e: 0,
+            h: 0, l: 0,
+            sp: 0,
+            pc: 0,
+            bus,
+            opcodes: opcode_file,
+            //wait_tick_count: 0,
+            //fetch_instr_flag: true,
+            micro_op_queue: VecDeque::new(),
+            current_instr: CurrentInstruction::Unprefixed(0x00),
+            instr_additional_bytes: vec![],
+            current_is_cb_prefixed: false,
+        };
+    }
+
+    pub fn read_af(&self) -> u16 {
+        return ((self.a as u16) << 8) + self.f.into_bits() as u16;
+    }
+
+    pub fn read_bc(&self) -> u16 {
+        return ((self.b as u16) << 8) + self.c as u16;
+    }
+
+    pub fn read_de(&self) -> u16 {
+        return ((self.d as u16) << 8) + self.e as u16;
+    }
+
+    pub fn read_hl(&self) -> u16 {
+        return ((self.h as u16) << 8) + self.l as u16;
+    }
+
+    pub fn write_bc(&mut self, val: u16) {
+        self.b = ((val & 0xFF00) >> 8) as u8;
+        self.c = (val & 0x00FF) as u8;
+    }
+
+    pub fn write_de(&mut self, val: u16) {
+        self.d = ((val & 0xFF00) >> 8) as u8;
+        self.e = (val & 0x00FF) as u8;
+    }
+
+    pub fn write_hl(&mut self, val: u16) {
+        self.h = ((val & 0xFF00) >> 8) as u8;
+        self.l = (val & 0x00FF) as u8;
+    }
+
+    /*
+        TODO rework clock ticking
+        let cpu run micro operations in succession
+        cpu says how much cycle in spent, returns it
+        then give thoses cycles to other components to run
+
+        read opcode 4 cycles
+        read additional +4
+        read again addtional byte +4
+        write result +4
+        ...
+
+        each time, return cycle spent so PPU can update as much as necessary
+
+        on 1st opcode read, queue micro operations to execute after
+
+        let emulation run a fast as possible then sleep for 1/60s (= 1 frame)
+     */
+    pub fn do_work(&mut self) -> OpResult {
+        
+        if self.micro_op_queue.is_empty() {
+            trace!("Fetch instructions infos");
+
+            let instr = self.bus.mem_read(self.pc);
+
+            if instr == 0xCB && !self.current_is_cb_prefixed {
+                // PREFIX
+                // signal that it is prefix and return early
+                self.current_is_cb_prefixed = true;
+                return OpResult::default();
+            }
+            else {
+                if self.current_is_cb_prefixed {
+                    self.current_instr = CurrentInstruction::CBPrefixed(instr);
+                    self.current_is_cb_prefixed = false;
+                }
+                else {  
+                    self.current_instr = CurrentInstruction::Unprefixed(instr);
+                }
+            }
+
+            // normal processing of instruction
+            
+            let opcode_info = match self.current_instr {
+                CurrentInstruction::Unprefixed(instr) => self.opcodes.get_unprefixed(instr),
+                CurrentInstruction::CBPrefixed(instr) => self.opcodes.get_cbprefixed(instr),
+            };
+            debug!("Opcode info: {}", opcode_info);
+
+            let op_result = match self.current_instr {
+                CurrentInstruction::Unprefixed(instr) => self.process_unprefixed_instr(instr, &opcode_info),
+                CurrentInstruction::CBPrefixed(instr) => self.process_cbprefixed_instr(instr, &opcode_info),
+            };
+            debug!("Op result: {:?}", op_result);
+            debug!("{}", self);
+
+            /*let mut op_result = OpResult{ incr_pc: 0, queue_micro_op: vec![], incr_cycle: 4};
+            if let Some(ops) = micro_ops {
+                for op in ops {
+                    op_result.queue_micro_op.push(op);
+                    //self.micro_op_queue.push_back(op);
+                }
+                // sometimes we need to increment pc here, sometimes not
+                // example: when imm8 needed, need to increment
+                // when LD to or from [HL], signle instruction, no increment of pc, but still need additional micro op
+            }
+            else {
+                op_result.incr_pc = 1;
+            }*/
+
+            //debug!("Micro op queue: {:?}", self.micro_op_queue);
+            //debug!("OP result: {:?}", op_result);
+            return op_result;
+        }
+        else {
+            trace!("Process next micro-op");
+
+            let micro_op = self.micro_op_queue.pop_front().unwrap();
+            debug!("Perform micro-op {:?}", micro_op);
+
+            let op_result = self.resolve_micro_op(micro_op);
+            return op_result;
+        }
+    }
+
+
+    pub fn process_unprefixed_instr(&mut self, instr: u8, opcode_info: &Opcode) -> OpResult {
+        trace!("Process opcode: {:#04X} {:#010b}", instr, instr);
+        //debug!("test 0x{:02X?} {}", instr & 0b1100_0000, instr & 0b1100_0000);
+
+        if instr == 0x00 {
+            trace!("NOP");
+            return OpResult::default();
+        }
+        else if instr & 0b1100_0000 == 0x40 {
+            trace!("LD block");
+            if instr == 0x76 {
+                // TODO special case, LD [hl] [hl] gives HALT
+                todo!();
+                //return OpResult::default();
+            }
+            else {
+                let dest = (instr & 0b0011_1000) >> 3;
+                let src = instr & 0b0000_0111;
+                trace!("From: {:#04X} to {:#04X}", src, dest);
+                // [hl] not instant, need 1 more cycle
+                let micro_op1 = self.read_from_r8(src);
+                match micro_op1 {
+                    MicroOpR8::InstantRead(val) => {
+                        let micro_op2 = self.write_to_r8(dest, val);
+                        return match micro_op2 {
+                            MicroOpR8::InstantWrite => OpResult::default(),
+                            MicroOpR8::WriteToHL => 
+                                OpResult{ incr_pc: 0, queue_micro_op: vec![MicroOp::WriteToHLPointerFromR8(src)], incr_cycle: 4 },
+                            _ => panic!("Should only be write-type micro op at this point")
+                        }
+                    },
+                    MicroOpR8::ReadFromHL => {
+                        // if we have [hl] as source it's guaranteed to have a normal reg as dest,
+                        // else its [hl] [hl] which is the special case HALT
+                        return OpResult{ incr_pc: 0, queue_micro_op: vec![MicroOp::ReadFromHLPointerIntoR8(dest)], incr_cycle: 4 };
+                    },
+                    _ => panic!("Should only be read-type micro op at this point")
+                }
+            }
+        }
+        // opcodes of the form 0x[0..=3]6 or 0x[0..=3]E
+        else if (instr & 0b1111_0000) >> 4 < 4 && (instr & 0b0000_1111 == 0x06 || instr & 0b0000_1111 == 0x0E) {
+            trace!("LD imm8");
+            let dest_reg = (instr & 0b0011_1000) >> 3;
+            trace!("Into: {:#04X}", dest_reg);
+            if dest_reg == 6 { // HL
+                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::BufferCurrentByte, MicroOp::WriteBufferToHLPointer], incr_cycle: 4 };
+            }
+            else {
+                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadByteIntoNonHLR8(dest_reg)], incr_cycle: 4 };
+            }
+            
+        }
+        else if instr & 0b1100_0000 == 0x80 {
+            trace!("8-bit arithmetic block");
+            if ((instr & 0b1111_1000) >> 3) == 0x10 {
+                trace!("ADD r8");
+                let reg = instr & 0b0000_0111;
+                let micro_op = self.read_from_r8(reg);
+                match micro_op {
+                    MicroOpR8::InstantRead(val) => {
+                        return perform_ADD_to_A(self, val);
+                    },
+                    MicroOpR8::ReadFromHL => 
+                        return OpResult{ 
+                            incr_pc: 0, 
+                            queue_micro_op: vec![MicroOp::ReadFromHLPointerAndDoSomething(perform_ADD_to_A)],
+                            incr_cycle: 4 },
+                    _ => panic!("Should only be read-type micro op at this point")
+                }
+            }
+            else if ((instr & 0b1111_1000) >> 3) == 0x11 {
+                trace!("ADC r8");
+                let reg = instr & 0b0000_0111;
+                let micro_op = self.read_from_r8(reg);
+                match micro_op {
+                    MicroOpR8::InstantRead(val) => {
+                        return perform_ADC_to_A(self, val);
+                    },
+                    MicroOpR8::ReadFromHL => 
+                        return OpResult{ 
+                            incr_pc: 0, 
+                            queue_micro_op: vec![MicroOp::ReadFromHLPointerAndDoSomething(perform_ADC_to_A)],
+                            incr_cycle: 4 },
+                    _ => panic!("Should only be read-type micro op at this point")
+                }
+            }
+            else if ((instr & 0b1111_1000) >> 3) == 0x12 {
+                trace!("SUB r8");
+                let reg = instr & 0b0000_0111;
+                let micro_op = self.read_from_r8(reg);
+                match micro_op {
+                    MicroOpR8::InstantRead(val) => {
+                        return perform_SUB_from_A(self, val);
+                    },
+                    MicroOpR8::ReadFromHL => 
+                        return OpResult{ 
+                            incr_pc: 0, 
+                            queue_micro_op: vec![MicroOp::ReadFromHLPointerAndDoSomething(perform_SUB_from_A)],
+                            incr_cycle: 4 },
+                    _ => panic!("Should only be read-type micro op at this point")
+                }
+            }
+            else {
+                todo!();
+            }
+           
+        }
+        else {
+            debug!("Opcode {:#04X} not managed yet", instr);
+            todo!();
+        }
+
+    }
+
+    pub fn process_cbprefixed_instr(&mut self, instr: u8, opcode_info: &Opcode) -> OpResult {
+        todo!()
+    }
+
+
+    pub fn resolve_micro_op(&mut self, micro_op: MicroOp) -> OpResult {
+        match micro_op {
+            MicroOp::ReadFromHLPointerIntoR8(reg) => {
+                let addr = self.read_hl();
+                let val = self.bus.mem_read(addr);
+                let _ = self.write_to_r8(reg, val); // has to be InstantWrite
+                return OpResult::default();
+            },
+            MicroOp::WriteToHLPointerFromR8(reg) => {
+                let addr = self.read_hl();
+                let val = match self.read_from_r8(reg) {
+                    MicroOpR8::InstantRead(v) => v,
+                    _ => panic!("Should only be InstantRead"),
+                };
+                self.bus.mem_write(addr, val);
+                return OpResult::default();
+            },
+            MicroOp::ReadByteIntoNonHLR8(reg) => {
+                match reg {
+                    0 => self.b = self.bus.mem_read(self.pc),
+                    1 => self.c = self.bus.mem_read(self.pc),
+                    2 => self.d = self.bus.mem_read(self.pc),
+                    3 => self.e = self.bus.mem_read(self.pc),
+                    4 => self.h = self.bus.mem_read(self.pc),
+                    5 => self.l = self.bus.mem_read(self.pc),
+                    7 => self.a = self.bus.mem_read(self.pc),
+                    _ => panic!("wrong register number, [HL] not possible here"),
+                };
+                return OpResult::default();
+            },
+            MicroOp::BufferCurrentByte => {
+                self.instr_additional_bytes.push(self.bus.mem_read(self.pc));
+                return OpResult{ incr_pc: 0, queue_micro_op: vec![], incr_cycle: 4};
+            },
+            MicroOp::WriteBufferToHLPointer => {
+                let addr = self.read_hl();
+                if self.instr_additional_bytes.len() != 1 {
+                    panic!("Length of cpu byte buffer is {} and not 1, undefined behavior", self.instr_additional_bytes.len());
+                }
+                self.bus.mem_write(addr, self.instr_additional_bytes.pop().unwrap());
+                return OpResult::default();
+            },
+            /*MicroOp::AddHLPointerToA => {
+                let addr = self.read_hl();
+                let val = self.bus.mem_read(addr);
+
+                return self.perform_ADD_to_A(val);
+            },*/
+            MicroOp::ReadFromHLPointerAndDoSomething(func) => {
+                let addr = self.read_hl();
+                let val = self.bus.mem_read(addr);
+                return func(self, val);
+            },
+            
+        }
+    }
+
+
+
+
+    pub fn read_from_r8(&self, reg: u8) -> MicroOpR8 {
+        match reg {
+            0 => MicroOpR8::InstantRead(self.b),
+            1 => MicroOpR8::InstantRead(self.c),
+            2 => MicroOpR8::InstantRead(self.d),
+            3 => MicroOpR8::InstantRead(self.e),
+            4 => MicroOpR8::InstantRead(self.h),
+            5 => MicroOpR8::InstantRead(self.l),
+            6 => MicroOpR8::ReadFromHL,
+            7 => MicroOpR8::InstantRead(self.a),
+            _ => panic!("reg number too high")
+        }
+    }
+
+    pub fn write_to_r8(&mut self, reg: u8, val: u8) -> MicroOpR8 {
+        match reg {
+            0 => {self.b = val; return MicroOpR8::InstantWrite;},
+            1 => {self.c = val; return MicroOpR8::InstantWrite;},
+            2 => {self.d = val; return MicroOpR8::InstantWrite;},
+            3 => {self.e = val; return MicroOpR8::InstantWrite;},
+            4 => {self.h = val; return MicroOpR8::InstantWrite;},
+            5 => {self.l = val; return MicroOpR8::InstantWrite;},
+            6 => return MicroOpR8::WriteToHL,
+            7 => {self.a = val; return MicroOpR8::InstantWrite;},
+            _ => panic!("reg number too high")
+        }
+    }
+
+    /*pub fn perform_ADD_to_A(&mut self, val: u8) -> OpResult {
+        let (result, is_overflow) = self.a.overflowing_add(val);
+        trace!("result: {:#04X} overflow? {}", result, is_overflow);
+        self.f.set_z(self.a == 0);
+        self.f.set_h(check_add_half_carry(self.a, val));
+        self.f.set_c(is_overflow);
+        self.a = result;
+        return OpResult::default();
+    }*/
+}
+
+
+
+
+#[cfg(test)]
+mod tests {
+    use crate::opcode_parser::parse_opcode_file;
+
+    use super::*;
+
+   
+    struct TestContext {
+        opcode_file: OpcodeFile,
+        bus: Bus
+    }
+
+    fn setup<'a>() -> TestContext {
+        let bus = Bus::new();
+        let opcode_file = parse_opcode_file("opcodes.json");
+        TestContext {
+            bus,
+            opcode_file
+        }
+    }
+
+    #[test]
+    fn test_read_af() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        cpu.a = 0x7C;
+        cpu.f.set_z(true);
+        assert_eq!(cpu.f.into_bits(), 0x80);
+        assert_eq!(cpu.read_af(), 0x7C80);
+    }
+
+    #[test]
+    fn test_read_bc() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        cpu.b = 0x7C;
+        cpu.c = 0xD3;
+        assert_eq!(cpu.read_bc(), 0x7CD3);
+    }
+
+    #[test]
+    fn test_read_de() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        cpu.d = 0x7C;
+        cpu.e = 0xD3;
+        assert_eq!(cpu.read_de(), 0x7CD3);
+    }
+
+    #[test]
+    fn test_read_hl() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        cpu.h = 0x7C;
+        cpu.l = 0xD3;
+        assert_eq!(cpu.read_hl(), 0x7CD3);
+    }
+
+    #[test]
+    fn test_write_bc() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        assert_eq!(cpu.b, 0x00);
+        assert_eq!(cpu.c, 0x00);
+        cpu.write_bc(0x8E4F);
+        assert_eq!(cpu.b, 0x8E);
+        assert_eq!(cpu.c, 0x4F);
+    }
+
+    #[test]
+    fn test_write_de() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        assert_eq!(cpu.d, 0x00);
+        assert_eq!(cpu.e, 0x00);
+        cpu.write_de(0x8E4F);
+        assert_eq!(cpu.d, 0x8E);
+        assert_eq!(cpu.e, 0x4F);
+    }
+
+    #[test]
+    fn test_write_hl() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        assert_eq!(cpu.h, 0x00);
+        assert_eq!(cpu.l, 0x00);
+        cpu.write_hl(0x8E4F);
+        assert_eq!(cpu.h, 0x8E);
+        assert_eq!(cpu.l, 0x4F);
+    }
+
+}
