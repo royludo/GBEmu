@@ -9,7 +9,6 @@ mod cartridge;
 mod bus;
 mod clock;
 mod cpu;
-mod opcode_parser;
 mod cpu_arithmetic;
 
 fn main() {
@@ -56,7 +55,7 @@ fn main() {
     cpu.pc = 0x0100;
     cpu.b = 0xFF;
     cpu.c = 0x01;
-    cpu.write_hl(0x105);
+    cpu.write_hl(0x107);
     let mut clock = Clock::new(clock::ClockMode::Step, &mut cpu);
     clock.start();
 }
@@ -68,7 +67,7 @@ fn overwrite_memory(bus: &mut Bus) {
     bus.memory[0x0102] = 0x89;
     bus.memory[0x0103] = 0x89;
     bus.memory[0x0104] = 0x91;
-    bus.memory[0x0105] = 0x90;
+    bus.memory[0x0105] = 0x96;
     bus.memory[0x0106] = 0x00;
-    bus.memory[0x0107] = 0x00;
+    bus.memory[0x0107] = 0x05;
 }

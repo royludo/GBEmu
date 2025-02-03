@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "bitfield-struct",
  "log",
+ "opcode_parser",
  "serde",
  "serde_json",
  "simplelog",
@@ -70,6 +71,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c7398b9c8b70908f6371f47ed36737907c87c52af34c268fed0bf0ceb92ead9"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "opcode_parser"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -196,6 +205,15 @@ checksum = "2834e6017e3e5e4b9834939793b282bc03b37a3336245fa820e35e233e2a85de"
 dependencies = [
  "num-conv",
  "time-core",
+]
+
+[[package]]
+name = "translator"
+version = "0.1.0"
+dependencies = [
+ "opcode_parser",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

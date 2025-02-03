@@ -2,7 +2,8 @@ use std::{collections::VecDeque, fmt::Display};
 
 use bitfield_struct::bitfield;
 use log::{debug, trace};
-use crate::{bus::Bus, cpu_arithmetic::{perform_ADC_to_A, perform_ADD_to_A, perform_SUB_from_A}, opcode_parser::{Opcode, OpcodeFile}};
+use crate::{bus::Bus, cpu_arithmetic::{perform_ADC_to_A, perform_ADD_to_A, perform_SBC_from_A, perform_SUB_from_A}};
+use opcode_parser::{Opcode, OpcodeFile};
 
 /*
     the number between 0-7 corresponding to the registers or [hl]
@@ -323,18 +324,23 @@ impl<'a> CPU<'a> {
             trace!("8-bit arithmetic block");
             if ((instr & 0b1111_1000) >> 3) == 0x10 {
                 trace!("ADD r8");
-                let reg = R8::from_mask(instr, 0b0000_0111); // instr & 0b0000_0111;
+                let reg = R8::from_mask(instr, 0b0000_0111);
                 return self.read_r8_and_do_something(reg, perform_ADD_to_A);
             }
             else if ((instr & 0b1111_1000) >> 3) == 0x11 {
                 trace!("ADC r8");
-                let reg = R8::from_mask(instr, 0b0000_0111); // instr & 0b0000_0111;
+                let reg = R8::from_mask(instr, 0b0000_0111);
                 return self.read_r8_and_do_something(reg, perform_ADC_to_A);
             }
             else if ((instr & 0b1111_1000) >> 3) == 0x12 {
                 trace!("SUB r8");
-                let reg = R8::from_mask(instr, 0b0000_0111); // instr & 0b0000_0111;
+                let reg = R8::from_mask(instr, 0b0000_0111);
                 return self.read_r8_and_do_something(reg, perform_SUB_from_A);
+            }
+            else if ((instr & 0b1111_1000) >> 3) == 0x13 {
+                trace!("SBC r8");
+                let reg = R8::from_mask(instr, 0b0000_0111);
+                return self.read_r8_and_do_something(reg, perform_SBC_from_A);
             }
             else {
                 todo!();
@@ -471,7 +477,7 @@ impl<'a> CPU<'a> {
 
 #[cfg(test)]
 mod tests {
-    use crate::opcode_parser::parse_opcode_file;
+    use opcode_parser::parse_opcode_file;
 
     use super::*;
 

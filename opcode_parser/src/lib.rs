@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use std::{collections::HashMap, fmt::Display, fs::File, io::BufReader, ops::Deref, path::Path};
+use std::{collections::HashMap, fmt::Display, fs::File, io::BufReader, path::Path};
 
 #[allow(dead_code)]
 #[derive(Deserialize, Debug, Clone)]

@@ -51,10 +51,27 @@ pub fn perform_SUB_from_A(cpu: &mut CPU, val: u8) -> OpResult {
     return OpResult::default();
 }
 
+// SUB and then SUB 1 more if carry is there
+pub fn perform_SBC_from_A(cpu: &mut CPU, val: u8) -> OpResult {
+    let is_carry_present = cpu.f.c() as u8;
+    let (result, is_overflow1) = cpu.a.overflowing_sub(val);
+    let (result2, is_overflow2) = result.overflowing_sub(is_carry_present);
+    let is_half_carry1 = check_sub_half_carry(cpu.a, val);
+    let is_half_carry2 = check_sub_half_carry(result, is_carry_present);
+    trace!("result: {:#04X} overflow? {}", result2, is_overflow1 | is_overflow2);
+    cpu.a = result2;
+    cpu.f.set_z(cpu.a == 0);
+    cpu.f.set_n(true);
+    cpu.f.set_h(is_half_carry1 | is_half_carry2);
+    cpu.f.set_c(is_overflow1 | is_overflow2);
+    return OpResult::default();
+}
+
 
 #[cfg(test)]
 mod tests {
-    use crate::{bus::Bus, opcode_parser::{parse_opcode_file, OpcodeFile}};
+    use crate::bus::Bus;
+    use opcode_parser::{parse_opcode_file, OpcodeFile};
 
     use super::*;
 
