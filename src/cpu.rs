@@ -43,12 +43,15 @@ pub enum MicroOp {
     ReadFromHLPointerAndDoSomething(fn(&mut CPU, u8) -> OpResult),
 }
 
-// TODO refactor into read and write separately
 #[derive(Debug)]
-pub enum MicroOpR8 {
-    InstantWrite,
+pub enum MicroOpR8Read {
     InstantRead(u8),
     ReadFromHL,
+}
+
+#[derive(Debug)]
+pub enum MicroOpR8Write {
+    InstantWrite,
     WriteToHL
 }
 
@@ -275,21 +278,19 @@ impl<'a> CPU<'a> {
                 // [hl] not instant, need 1 more cycle
                 let micro_op1 = self.read_from_r8(src);
                 match micro_op1 {
-                    MicroOpR8::InstantRead(val) => {
+                    MicroOpR8Read::InstantRead(val) => {
                         let micro_op2 = self.write_to_r8(dest, val);
                         return match micro_op2 {
-                            MicroOpR8::InstantWrite => OpResult::default(),
-                            MicroOpR8::WriteToHL => 
-                                OpResult{ incr_pc: 0, queue_micro_op: vec![MicroOp::WriteToHLPointerFromR8(src)], incr_cycle: 4 },
-                            _ => panic!("Should only be write-type micro op at this point")
+                            MicroOpR8Write::InstantWrite => OpResult::default(),
+                            MicroOpR8Write::WriteToHL => 
+                                OpResult{ incr_pc: 0, queue_micro_op: vec![MicroOp::WriteToHLPointerFromR8(src)], incr_cycle: 4 }
                         }
                     },
-                    MicroOpR8::ReadFromHL => {
+                    MicroOpR8Read::ReadFromHL => {
                         // if we have [hl] as source it's guaranteed to have a normal reg as dest,
                         // else its [hl] [hl] which is the special case HALT
                         return OpResult{ incr_pc: 0, queue_micro_op: vec![MicroOp::ReadFromHLPointerIntoR8(dest)], incr_cycle: 4 };
                     },
-                    _ => panic!("Should only be read-type micro op at this point")
                 }
             }
         }
@@ -311,50 +312,17 @@ impl<'a> CPU<'a> {
             if ((instr & 0b1111_1000) >> 3) == 0x10 {
                 trace!("ADD r8");
                 let reg = instr & 0b0000_0111;
-                let micro_op = self.read_from_r8(reg);
-                match micro_op {
-                    MicroOpR8::InstantRead(val) => {
-                        return perform_ADD_to_A(self, val);
-                    },
-                    MicroOpR8::ReadFromHL => 
-                        return OpResult{ 
-                            incr_pc: 0, 
-                            queue_micro_op: vec![MicroOp::ReadFromHLPointerAndDoSomething(perform_ADD_to_A)],
-                            incr_cycle: 4 },
-                    _ => panic!("Should only be read-type micro op at this point")
-                }
+                return self.read_r8_and_do_something(reg, perform_ADD_to_A);
             }
             else if ((instr & 0b1111_1000) >> 3) == 0x11 {
                 trace!("ADC r8");
                 let reg = instr & 0b0000_0111;
-                let micro_op = self.read_from_r8(reg);
-                match micro_op {
-                    MicroOpR8::InstantRead(val) => {
-                        return perform_ADC_to_A(self, val);
-                    },
-                    MicroOpR8::ReadFromHL => 
-                        return OpResult{ 
-                            incr_pc: 0, 
-                            queue_micro_op: vec![MicroOp::ReadFromHLPointerAndDoSomething(perform_ADC_to_A)],
-                            incr_cycle: 4 },
-                    _ => panic!("Should only be read-type micro op at this point")
-                }
+                return self.read_r8_and_do_something(reg, perform_ADC_to_A);
             }
             else if ((instr & 0b1111_1000) >> 3) == 0x12 {
                 trace!("SUB r8");
                 let reg = instr & 0b0000_0111;
-                let micro_op = self.read_from_r8(reg);
-                match micro_op {
-                    MicroOpR8::InstantRead(val) => {
-                        return perform_SUB_from_A(self, val);
-                    },
-                    MicroOpR8::ReadFromHL => 
-                        return OpResult{ 
-                            incr_pc: 0, 
-                            queue_micro_op: vec![MicroOp::ReadFromHLPointerAndDoSomething(perform_SUB_from_A)],
-                            incr_cycle: 4 },
-                    _ => panic!("Should only be read-type micro op at this point")
-                }
+                return self.read_r8_and_do_something(reg, perform_SUB_from_A);
             }
             else {
                 todo!();
@@ -384,7 +352,7 @@ impl<'a> CPU<'a> {
             MicroOp::WriteToHLPointerFromR8(reg) => {
                 let addr = self.read_hl();
                 let val = match self.read_from_r8(reg) {
-                    MicroOpR8::InstantRead(v) => v,
+                    MicroOpR8Read::InstantRead(v) => v,
                     _ => panic!("Should only be InstantRead"),
                 };
                 self.bus.mem_write(addr, val);
@@ -433,31 +401,50 @@ impl<'a> CPU<'a> {
 
 
 
-    pub fn read_from_r8(&self, reg: u8) -> MicroOpR8 {
+    pub fn read_from_r8(&self, reg: u8) -> MicroOpR8Read {
         match reg {
-            0 => MicroOpR8::InstantRead(self.b),
-            1 => MicroOpR8::InstantRead(self.c),
-            2 => MicroOpR8::InstantRead(self.d),
-            3 => MicroOpR8::InstantRead(self.e),
-            4 => MicroOpR8::InstantRead(self.h),
-            5 => MicroOpR8::InstantRead(self.l),
-            6 => MicroOpR8::ReadFromHL,
-            7 => MicroOpR8::InstantRead(self.a),
+            0 => MicroOpR8Read::InstantRead(self.b),
+            1 => MicroOpR8Read::InstantRead(self.c),
+            2 => MicroOpR8Read::InstantRead(self.d),
+            3 => MicroOpR8Read::InstantRead(self.e),
+            4 => MicroOpR8Read::InstantRead(self.h),
+            5 => MicroOpR8Read::InstantRead(self.l),
+            6 => MicroOpR8Read::ReadFromHL,
+            7 => MicroOpR8Read::InstantRead(self.a),
             _ => panic!("reg number too high")
         }
     }
 
-    pub fn write_to_r8(&mut self, reg: u8, val: u8) -> MicroOpR8 {
+    pub fn write_to_r8(&mut self, reg: u8, val: u8) -> MicroOpR8Write {
         match reg {
-            0 => {self.b = val; return MicroOpR8::InstantWrite;},
-            1 => {self.c = val; return MicroOpR8::InstantWrite;},
-            2 => {self.d = val; return MicroOpR8::InstantWrite;},
-            3 => {self.e = val; return MicroOpR8::InstantWrite;},
-            4 => {self.h = val; return MicroOpR8::InstantWrite;},
-            5 => {self.l = val; return MicroOpR8::InstantWrite;},
-            6 => return MicroOpR8::WriteToHL,
-            7 => {self.a = val; return MicroOpR8::InstantWrite;},
+            0 => {self.b = val; return MicroOpR8Write::InstantWrite;},
+            1 => {self.c = val; return MicroOpR8Write::InstantWrite;},
+            2 => {self.d = val; return MicroOpR8Write::InstantWrite;},
+            3 => {self.e = val; return MicroOpR8Write::InstantWrite;},
+            4 => {self.h = val; return MicroOpR8Write::InstantWrite;},
+            5 => {self.l = val; return MicroOpR8Write::InstantWrite;},
+            6 => return MicroOpR8Write::WriteToHL,
+            7 => {self.a = val; return MicroOpR8Write::InstantWrite;},
             _ => panic!("reg number too high")
+        }
+    }
+
+    /*
+        reg: the number between 0-7 corresponding to the registers or [hl]
+            0	1	2	3	4	5	6	    7
+        r8	b	c	d	e	h	l	[hl]    a
+     */
+    pub fn read_r8_and_do_something(&mut self, reg: u8, func: fn(&mut CPU, u8) -> OpResult) -> OpResult {
+        let micro_op = self.read_from_r8(reg);
+        match micro_op {
+            MicroOpR8Read::InstantRead(val) => {
+                return func(self, val);
+            },
+            MicroOpR8Read::ReadFromHL => 
+                return OpResult{ 
+                    incr_pc: 0, 
+                    queue_micro_op: vec![MicroOp::ReadFromHLPointerAndDoSomething(func)],
+                    incr_cycle: 4 }
         }
     }
 
