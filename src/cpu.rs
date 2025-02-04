@@ -54,6 +54,7 @@ pub enum MicroOp {
     WriteBufferToHLPointer,
     //AddHLPointerToA,
     ReadFromHLPointerAndDoSomething(fn(&mut CPU, u8) -> OpResult),
+    ReadNextByteAndDoSomething(fn(&mut CPU, u8) -> OpResult),
 }
 
 #[derive(Debug)]
@@ -366,6 +367,39 @@ impl<'a> CPU<'a> {
                 panic!("An opcode was not managed, should not happen here");
             }
         }
+        // imm8 arithmetic
+        else if instr == 0xC6 {
+            trace!("ADD imm8");
+            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_ADD_to_A)], incr_cycle: 4 };
+        }
+        else if instr == 0xCE {
+            trace!("ADC imm8");
+            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_ADC_to_A)], incr_cycle: 4 };
+        }
+        else if instr == 0xD6 {
+            trace!("SUB imm8");
+            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_SUB_from_A)], incr_cycle: 4 };
+        }
+        else if instr == 0xDE {
+            trace!("SBC imm8");
+            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_SBC_from_A)], incr_cycle: 4 };
+        }
+        else if instr == 0xE6 {
+            trace!("AND imm8");
+            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_AND_to_A)], incr_cycle: 4 };
+        }
+        else if instr == 0xEE {
+            trace!("XOR imm8");
+            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_XOR_to_A)], incr_cycle: 4 };
+        }
+        else if instr == 0xF6 {
+            trace!("OR imm8");
+            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_OR_to_A)], incr_cycle: 4 };
+        }
+        else if instr == 0xFE {
+            trace!("CP imm8");
+            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_CP_to_A)], incr_cycle: 4 };
+        }
         else {
             debug!("Opcode {:#04X} not managed yet", instr);
             todo!();
@@ -429,6 +463,10 @@ impl<'a> CPU<'a> {
             MicroOp::ReadFromHLPointerAndDoSomething(func) => {
                 let addr = self.read_hl();
                 let val = self.bus.mem_read(addr);
+                return func(self, val);
+            },
+            MicroOp::ReadNextByteAndDoSomething(func) => {
+                let val = self.bus.mem_read(self.pc);
                 return func(self, val);
             },
             
