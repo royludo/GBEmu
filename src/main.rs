@@ -32,7 +32,7 @@ fn main() {
     bus.load_cartridge(cart);
     println!("{:02X?}", &bus.memory[0x4000..0x4010]);
     println!("init mem: {:02X?}", &bus.memory[0x0100..0x0110]);
-    bus.overwrite_from_file(0x0100,"test_code.gbasm");
+    bus.overwrite_from_file(0x0100,"bytecode.gbasm");
     //overwrite_memory(&mut bus);
     println!("after   : {:02X?}", &bus.memory[0x0100..0x0110]);
 

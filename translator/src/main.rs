@@ -98,7 +98,7 @@ fn main() {
     let mut output_file = OpenOptions::new()
         .create(true)
         .write(true)
-        .open("test_code.gbasm")
+        .open("bytecode.gbasm")
         .unwrap();
     output_file.write_all(&result_hex_code).unwrap();
     

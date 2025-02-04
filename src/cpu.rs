@@ -2,7 +2,7 @@ use std::{collections::VecDeque, fmt::Display};
 
 use bitfield_struct::bitfield;
 use log::{debug, trace};
-use crate::{bus::Bus, cpu_arithmetic::{perform_ADC_to_A, perform_ADD_to_A, perform_SBC_from_A, perform_SUB_from_A}};
+use crate::{bus::Bus, cpu_arithmetic::{perform_ADC_to_A, perform_ADD_to_A, perform_AND_to_A, perform_CP_to_A, perform_OR_to_A, perform_SBC_from_A, perform_SUB_from_A, perform_XOR_to_A}};
 use opcode_parser::{Opcode, OpcodeFile};
 
 /*
@@ -342,10 +342,29 @@ impl<'a> CPU<'a> {
                 let reg = R8::from_mask(instr, 0b0000_0111);
                 return self.read_r8_and_do_something(reg, perform_SBC_from_A);
             }
-            else {
-                todo!();
+            else if ((instr & 0b1111_1000) >> 3) == 0x14 {
+                trace!("AND r8");
+                let reg = R8::from_mask(instr, 0b0000_0111);
+                return self.read_r8_and_do_something(reg, perform_AND_to_A);
             }
-           
+            else if ((instr & 0b1111_1000) >> 3) == 0x15 {
+                trace!("XOR r8");
+                let reg = R8::from_mask(instr, 0b0000_0111);
+                return self.read_r8_and_do_something(reg, perform_XOR_to_A);
+            }
+            else if ((instr & 0b1111_1000) >> 3) == 0x16 {
+                trace!("OR r8");
+                let reg = R8::from_mask(instr, 0b0000_0111);
+                return self.read_r8_and_do_something(reg, perform_OR_to_A);
+            }
+            else if ((instr & 0b1111_1000) >> 3) == 0x17 {
+                trace!("CP r8");
+                let reg = R8::from_mask(instr, 0b0000_0111);
+                return self.read_r8_and_do_something(reg, perform_CP_to_A);
+            }
+            else {
+                panic!("An opcode was not managed, should not happen here");
+            }
         }
         else {
             debug!("Opcode {:#04X} not managed yet", instr);
