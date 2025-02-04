@@ -1,5 +1,7 @@
+use std::{fs::File, io::Read, path::Path};
+
 use cpu::Freg;
-use log::{Level, LevelFilter};
+use log::{trace, Level, LevelFilter};
 use opcode_parser::parse_opcode_file;
 use simplelog::{Color, ColorChoice, Config, ConfigBuilder, TermLogger, TerminalMode};
 
@@ -29,9 +31,10 @@ fn main() {
     let mut bus = Bus::new();
     bus.load_cartridge(cart);
     println!("{:02X?}", &bus.memory[0x4000..0x4010]);
-    println!("{:02X?}", &bus.memory[0x0100..0x0110]);
-    overwrite_memory(&mut bus);
-    println!("{:02X?}", &bus.memory[0x0100..0x0110]);
+    println!("init mem: {:02X?}", &bus.memory[0x0100..0x0110]);
+    bus.overwrite_from_file(0x0100,"test_code.gbasm");
+    //overwrite_memory(&mut bus);
+    println!("after   : {:02X?}", &bus.memory[0x0100..0x0110]);
 
     let opcode_file = parse_opcode_file("opcodes.json");
     println!("{}", opcode_file.unprefixed.get("0x00").unwrap());
@@ -47,10 +50,6 @@ fn main() {
     //println!("{}", cpu.f);
     //cpu.f.set_other(0b00010000); // error value out of bound
     //println!("{:?}", cpu.f);
-
-
-    
-
 
     cpu.pc = 0x0100;
     cpu.b = 0xFF;

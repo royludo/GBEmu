@@ -1,7 +1,151 @@
-use opcode_parser::{self, parse_opcode_file};
+use std::{collections::HashMap, fs::{File, OpenOptions}, io::{BufRead, BufReader, Write}, path::Path};
 
+use opcode_parser::{self, parse_opcode_file, OpcodeFile};
+use regex::Regex;
+
+#[derive(Debug)]
+enum Token {
+    OpCode(String),
+    Reg(String),
+    Imm8(u8),
+}
 
 fn main() {
     println!("Hello, world!");
     let opcode_file = parse_opcode_file("opcodes.json");
+    let asm_code = file_to_string("test_gbasm.txt");
+    println!("{:?}", asm_code);
+
+    let code_line_map = process_opcodes(opcode_file);
+
+    let re_opcode = Regex::new(r"^(\w+)\s?").unwrap();
+    let re_args = Regex::new(r"^\w+\s(.+)").unwrap();
+
+    let mut result_hex_code: Vec<u8> = vec![];
+   
+    for line in asm_code {
+        println!("{}", line);
+
+        let mut tokens: Vec<Token> = vec![];
+
+        if let Some(caps) = re_opcode.captures(&line) {
+            let opcode = caps.get(1).unwrap().as_str().to_uppercase();
+            println!("Opcode: {}", opcode);
+            tokens.push(Token::OpCode(opcode));
+        }
+        if let Some(caps) = re_args.captures(&line) {
+            let arg_string = caps.get(1).unwrap().as_str();
+            println!("Args: {}", arg_string);
+            for arg in arg_string.split(", ") {
+                println!(">> {}", arg);
+                if let Some(had_prefix) = arg.strip_prefix("0x") {
+                    println!(">> is HEX: {}", had_prefix);
+                    let hex_val = u8::from_str_radix(had_prefix, 16).unwrap();
+                    println!(">> is hex val: {:#04X}", hex_val);
+                    tokens.push(Token::Imm8(hex_val));
+                }
+                else {
+                    println!(">> is reg: {}", arg.to_uppercase());
+                    tokens.push(Token::Reg(arg.to_uppercase()));
+                }
+            }
+        }
+
+
+        println!(">>>> Tokens: {:?}", tokens);
+
+        // build generic line from tokens
+        let mut code_line = String::new();
+        let mut n8_vals: Vec<u8> = vec![];
+        for token in tokens {
+            match token {
+                Token::OpCode(opcode_label) => {
+                    code_line.push_str(&opcode_label);
+                    code_line.push_str(" ");
+                },
+                Token::Reg(reg_label) => {
+                    code_line.push_str(&reg_label);
+                    code_line.push_str(", ");
+                },
+                Token::Imm8(val) => {
+                    code_line.push_str("n8, ");
+                    n8_vals.push(val);
+                },
+            }
+        }
+        code_line = code_line.trim_end_matches(", ").trim().to_owned();
+
+        println!("Generated line: {:?}", code_line);
+
+        if n8_vals.len() > 1 {
+            panic!("Cannot manage more than one imm8 val on a line");
+        }
+
+        if !code_line_map.contains_key(&code_line) {
+            panic!("Could not find code line, cannot translate into hex");
+        }
+        else {
+            let hex_opcode = code_line_map.get(&code_line).unwrap();
+            result_hex_code.push(*hex_opcode);
+            if !n8_vals.is_empty() {
+                result_hex_code.push(n8_vals[0]);
+            }
+        }
+
+        println!(">>> Result Hex: {:?}", result_hex_code.iter().map(|e| format!("{:#04X}", e)).collect::<Vec<String>>());
+    }
+
+    let mut output_file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .open("test_code.gbasm")
+        .unwrap();
+    output_file.write_all(&result_hex_code).unwrap();
+    
+
+}
+
+fn file_to_string(path: impl AsRef<Path>) -> Vec<String> {
+    let file = File::open(path).unwrap();
+    let bufreader = BufReader::new(file);
+    return bufreader.lines().map(|e| e.unwrap()).collect::<Vec<String>>();
+}
+
+fn process_opcodes(opcode_file: OpcodeFile) -> HashMap<String, u8> {
+
+    let mut map: HashMap<String, u8> = HashMap::new();
+
+    for (hexcode, opcode) in opcode_file.unprefixed {
+        //println!("{} -> {:?}", hexcode, opcode);
+
+        let label = opcode.mnemonic;
+        let mut operand_strings: Vec<String> = vec![];
+        for operand in opcode.operands {
+            let operand_label = if operand.immediate {
+                operand.name
+            }
+            else {
+                let mut lbl = String::new();
+                lbl.push_str("[");
+                lbl.push_str(&operand.name);
+                lbl.push_str("]");
+                lbl
+            };
+            operand_strings.push(operand_label);
+        }
+
+        let line = if operand_strings.len() == 0 {
+            label
+        }
+        else {
+            let tmp = vec![label, operand_strings.join(", ")];
+            tmp.join(" ")  
+        };
+
+        println!("Line: {} -> {}", line, hexcode);
+        let hexval = u8::from_str_radix(hexcode.trim_start_matches("0x"), 16).unwrap();
+        map.insert(line, hexval);
+    }
+
+    return map;
 }

@@ -1,4 +1,6 @@
-use log::debug;
+use std::{fs::File, io::Read, path::Path};
+
+use log::{debug, trace};
 
 use crate::cartridge::Cart;
 
@@ -33,5 +35,14 @@ impl Bus {
     pub fn mem_write(&mut self, addr: u16, val: u8) {
         debug!("Writing to bus at {:#06X}: {:#04X}", addr, val);
         self.memory[addr as usize] = val;
+    }
+    
+    pub fn overwrite_from_file(&mut self, start_byte: usize, path: impl AsRef<Path>) {
+        let mut file = File::open(&path).unwrap();
+        let mut bytes:Vec<u8> = vec![];
+        let byte_count = file.read_to_end(&mut bytes).unwrap();
+        trace!("Read {} bytes from {}", byte_count, path.as_ref().to_str().unwrap());
+        println!("{:?}", bytes);
+        self.memory[start_byte..start_byte + byte_count].copy_from_slice(bytes.as_slice());
     }
 }

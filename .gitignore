@@ -1,2 +1,4 @@
 /target
 opcodes.json
+bytecode.gbasm
+test_gbasm.txt
