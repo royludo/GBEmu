@@ -387,7 +387,7 @@ impl<'a> CPU<'a> {
                 panic!("An opcode was not managed, should not happen here");
             }
         }
-        else if instr & 0b1100_0000 == 0x80 { // block 3
+        else if instr & 0b1100_0000 == 0xC0 { // block 3
             // imm8 arithmetic
             if instr == 0xC6 {
                 trace!("ADD imm8");
