@@ -111,6 +111,26 @@ pub fn perform_CP_to_A(cpu: &mut CPU, val: u8) -> OpResult {
     return OpResult::default();
 }
 
+pub fn perform_INC_on_val(cpu: &mut CPU, val: u8) -> u8 {
+    let (result, is_overflow) = val.overflowing_add(1);
+    let is_half_carry = check_add_half_carry(val, 1);
+    trace!("result: {:#04X} overflow? {}", result, is_overflow);
+    cpu.f.set_z(result == 0);
+    cpu.f.set_n(false);
+    cpu.f.set_h(is_half_carry);
+    return result;
+}
+
+pub fn perform_DEC_on_val(cpu: &mut CPU, val: u8) -> u8 {
+    let (result, is_overflow) = val.overflowing_sub(1);
+    let is_half_carry = check_sub_half_carry(val, 1);
+    trace!("result: {:#04X} overflow? {}", result, is_overflow);
+    cpu.f.set_z(result == 0);
+    cpu.f.set_n(true);
+    cpu.f.set_h(is_half_carry);
+    return result;
+}
+
 
 #[cfg(test)]
 mod tests {

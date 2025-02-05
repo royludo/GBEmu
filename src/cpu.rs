@@ -2,7 +2,7 @@ use std::{collections::VecDeque, fmt::Display};
 
 use bitfield_struct::bitfield;
 use log::{debug, trace};
-use crate::{bus::Bus, cpu_arithmetic::{perform_ADC_to_A, perform_ADD_to_A, perform_AND_to_A, perform_CP_to_A, perform_OR_to_A, perform_SBC_from_A, perform_SUB_from_A, perform_XOR_to_A}};
+use crate::{bus::Bus, cpu_arithmetic::{perform_ADC_to_A, perform_ADD_to_A, perform_AND_to_A, perform_CP_to_A, perform_DEC_on_val, perform_INC_on_val, perform_OR_to_A, perform_SBC_from_A, perform_SUB_from_A, perform_XOR_to_A}};
 use opcode_parser::{Opcode, OpcodeFile};
 
 /*
@@ -55,6 +55,9 @@ pub enum MicroOp {
     //AddHLPointerToA,
     ReadFromHLPointerAndDoSomething(fn(&mut CPU, u8) -> OpResult),
     ReadNextByteAndDoSomething(fn(&mut CPU, u8) -> OpResult),
+
+    ReadFromHLPointerAndDoSOmethingIntoBuffer(fn(&mut CPU, u8) -> u8),
+
 }
 
 #[derive(Debug)]
@@ -127,9 +130,11 @@ pub struct CPU<'a> {
 impl<'a> Display for CPU<'a> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, 
-            "\na: {:#04X} f: {}\t\tb: {:#04X} c: {:#04X}\t\td: {:#04X} e: {:#04X}\t\th: {:#04X} l: {:#04X}\nsp: {:#06X} pc: {:#06X}"
+            "\na: {:#04X} f: {}\t\tb: {:#04X} c: {:#04X}\t\td: {:#04X} e: {:#04X}\t\th: {:#04X} l: {:#04X}
+sp: {:#06X} pc: {:#06X}
+mem@0x0100: {}"
         , self.a, self.f, self.b, self.c, self.d, self.e, self.h, self.l,
-        self.sp, self.pc)
+        self.sp, self.pc, self.bus.memory[0x0100..0x0110].iter().map(|e| format!("{:#04X}", e)).collect::<Vec<String>>().join(" "))
     }
 }
 
@@ -278,7 +283,35 @@ impl<'a> CPU<'a> {
             trace!("NOP");
             return OpResult::default();
         }
-        else if instr & 0b1100_0000 == 0x40 {
+        else if instr & 0b1100_0000 == 0x00 { // block 0
+            // opcodes of the form 0x[0..=3]6 or 0x[0..=3]E
+            if (instr & 0b1111_0000) >> 4 < 4 && (instr & 0b0000_1111 == 0x06 || instr & 0b0000_1111 == 0x0E) {
+                trace!("LD imm8");
+                let dest_reg = (instr & 0b0011_1000) >> 3;
+                trace!("Into: {:#04X}", dest_reg);
+                if dest_reg == 6 { // HL
+                    return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::BufferCurrentByte, MicroOp::WriteBufferToHLPointer], incr_cycle: 4 };
+                }
+                else {
+                    return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadByteIntoNonHLR8(dest_reg)], incr_cycle: 4 };
+                }
+            }
+            else if instr & 0b0000_0111 == 0x04 {
+                trace!("INC r8");
+                let reg = R8::from_mask(instr, 0b0011_1000);
+                return self.unary_operation_on_r8(reg, perform_INC_on_val);
+
+            }
+            else if instr & 0b0000_0111 == 0x05 {
+                trace!("DEC r8");
+                let reg = R8::from_mask(instr, 0b0011_1000);
+                return self.unary_operation_on_r8(reg, perform_DEC_on_val);
+            }
+            else {
+                todo!();
+            }
+        }
+        else if instr & 0b1100_0000 == 0x40 { // block 1
             trace!("LD block");
             if instr == 0x76 {
                 // TODO special case, LD [hl] [hl] gives HALT
@@ -308,20 +341,7 @@ impl<'a> CPU<'a> {
                 }
             }
         }
-        // opcodes of the form 0x[0..=3]6 or 0x[0..=3]E
-        else if (instr & 0b1111_0000) >> 4 < 4 && (instr & 0b0000_1111 == 0x06 || instr & 0b0000_1111 == 0x0E) {
-            trace!("LD imm8");
-            let dest_reg = (instr & 0b0011_1000) >> 3;
-            trace!("Into: {:#04X}", dest_reg);
-            if dest_reg == 6 { // HL
-                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::BufferCurrentByte, MicroOp::WriteBufferToHLPointer], incr_cycle: 4 };
-            }
-            else {
-                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadByteIntoNonHLR8(dest_reg)], incr_cycle: 4 };
-            }
-            
-        }
-        else if instr & 0b1100_0000 == 0x80 {
+        else if instr & 0b1100_0000 == 0x80 { // block 2
             trace!("8-bit arithmetic block");
             if ((instr & 0b1111_1000) >> 3) == 0x10 {
                 trace!("ADD r8");
@@ -367,38 +387,44 @@ impl<'a> CPU<'a> {
                 panic!("An opcode was not managed, should not happen here");
             }
         }
-        // imm8 arithmetic
-        else if instr == 0xC6 {
-            trace!("ADD imm8");
-            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_ADD_to_A)], incr_cycle: 4 };
-        }
-        else if instr == 0xCE {
-            trace!("ADC imm8");
-            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_ADC_to_A)], incr_cycle: 4 };
-        }
-        else if instr == 0xD6 {
-            trace!("SUB imm8");
-            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_SUB_from_A)], incr_cycle: 4 };
-        }
-        else if instr == 0xDE {
-            trace!("SBC imm8");
-            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_SBC_from_A)], incr_cycle: 4 };
-        }
-        else if instr == 0xE6 {
-            trace!("AND imm8");
-            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_AND_to_A)], incr_cycle: 4 };
-        }
-        else if instr == 0xEE {
-            trace!("XOR imm8");
-            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_XOR_to_A)], incr_cycle: 4 };
-        }
-        else if instr == 0xF6 {
-            trace!("OR imm8");
-            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_OR_to_A)], incr_cycle: 4 };
-        }
-        else if instr == 0xFE {
-            trace!("CP imm8");
-            return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_CP_to_A)], incr_cycle: 4 };
+        else if instr & 0b1100_0000 == 0x80 { // block 3
+            // imm8 arithmetic
+            if instr == 0xC6 {
+                trace!("ADD imm8");
+                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_ADD_to_A)], incr_cycle: 4 };
+            }
+            else if instr == 0xCE {
+                trace!("ADC imm8");
+                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_ADC_to_A)], incr_cycle: 4 };
+            }
+            else if instr == 0xD6 {
+                trace!("SUB imm8");
+                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_SUB_from_A)], incr_cycle: 4 };
+            }
+            else if instr == 0xDE {
+                trace!("SBC imm8");
+                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_SBC_from_A)], incr_cycle: 4 };
+            }
+            else if instr == 0xE6 {
+                trace!("AND imm8");
+                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_AND_to_A)], incr_cycle: 4 };
+            }
+            else if instr == 0xEE {
+                trace!("XOR imm8");
+                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_XOR_to_A)], incr_cycle: 4 };
+            }
+            else if instr == 0xF6 {
+                trace!("OR imm8");
+                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_OR_to_A)], incr_cycle: 4 };
+            }
+            else if instr == 0xFE {
+                trace!("CP imm8");
+                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_CP_to_A)], incr_cycle: 4 };
+            }
+            else {
+                debug!("Opcode {:#04X} not managed yet", instr);
+                todo!();
+            }
         }
         else {
             debug!("Opcode {:#04X} not managed yet", instr);
@@ -469,6 +495,14 @@ impl<'a> CPU<'a> {
                 let val = self.bus.mem_read(self.pc);
                 return func(self, val);
             },
+            MicroOp::ReadFromHLPointerAndDoSOmethingIntoBuffer(func) => {
+                let addr = self.read_hl();
+                let val = self.bus.mem_read(addr);
+                let result_val = func(self, val);
+                self.instr_additional_bytes.push(result_val);
+                return OpResult{ incr_pc: 0, queue_micro_op: vec![], incr_cycle: 4 };
+            },
+            
             
         }
     }
@@ -515,6 +549,26 @@ impl<'a> CPU<'a> {
                     incr_pc: 0, 
                     queue_micro_op: vec![MicroOp::ReadFromHLPointerAndDoSomething(func)],
                     incr_cycle: 4 }
+        }
+    }
+
+    pub fn unary_operation_on_r8(&mut self, reg: R8, func: fn(&mut CPU, u8) -> u8) -> OpResult {
+        let micro_op1 = self.read_from_r8(reg);
+        match micro_op1 {
+            MicroOpR8Read::InstantRead(val) => {
+                let result_val = func(self, val);
+                let _ = self.write_to_r8(reg, result_val); // guaranteed to be InstantWrite
+                return OpResult::default();
+            },
+            MicroOpR8Read::ReadFromHL => {
+                return OpResult{ 
+                    incr_pc: 0, 
+                    queue_micro_op: vec![
+                        MicroOp::ReadFromHLPointerAndDoSOmethingIntoBuffer(func),
+                        MicroOp::WriteBufferToHLPointer
+                        ], 
+                    incr_cycle: 4 };
+            },
         }
     }
 
