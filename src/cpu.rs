@@ -2,7 +2,7 @@ use std::{collections::VecDeque, fmt::Display};
 
 use bitfield_struct::bitfield;
 use log::{debug, trace};
-use crate::{bus::Bus, cpu_arithmetic::{perform_ADC_to_A, perform_ADD_to_A, perform_AND_to_A, perform_CP_to_A, perform_DEC_on_val, perform_INC_on_val, perform_OR_to_A, perform_SBC_from_A, perform_SUB_from_A, perform_XOR_to_A}};
+use crate::{bus::Bus, cpu_arithmetic::*};
 use opcode_parser::{Opcode, OpcodeFile};
 
 /*
@@ -434,7 +434,52 @@ impl<'a> CPU<'a> {
     }
 
     pub fn process_cbprefixed_instr(&mut self, instr: u8, opcode_info: &Opcode) -> OpResult {
-        todo!()
+        trace!("Process CB opcode: {:#04X} {:#010b}", instr, instr);
+
+        if ((instr & 0b1111_1000) >> 3) == 0 {
+            trace!("RLC r8");
+            let reg = R8::from_mask(instr, 0b0000_0111);
+            return self.unary_operation_on_r8(reg, perform_RLC_on_val);
+        }
+        else if ((instr & 0b1111_1000) >> 3) == 1 {
+            trace!("RRC r8");
+            let reg = R8::from_mask(instr, 0b0000_0111);
+            return self.unary_operation_on_r8(reg, perform_RRC_on_val);
+        }
+        else if ((instr & 0b1111_1000) >> 3) == 2 {
+            trace!("RL r8");
+            let reg = R8::from_mask(instr, 0b0000_0111);
+            return self.unary_operation_on_r8(reg, perform_RL_on_val);
+        }
+        else if ((instr & 0b1111_1000) >> 3) == 3 {
+            trace!("RR r8");
+            let reg = R8::from_mask(instr, 0b0000_0111);
+            return self.unary_operation_on_r8(reg, perform_RR_on_val);
+        }
+        else if ((instr & 0b1111_1000) >> 3) == 4 {
+            trace!("SLA r8");
+            let reg = R8::from_mask(instr, 0b0000_0111);
+            return self.unary_operation_on_r8(reg, perform_SLA_on_val);
+        }
+        else if ((instr & 0b1111_1000) >> 3) == 5 {
+            trace!("SRA r8");
+            let reg = R8::from_mask(instr, 0b0000_0111);
+            return self.unary_operation_on_r8(reg, perform_SRA_on_val);
+        }
+        else if ((instr & 0b1111_1000) >> 3) == 6 {
+            trace!("SWAP r8");
+            let reg = R8::from_mask(instr, 0b0000_0111);
+            return self.unary_operation_on_r8(reg, perform_SWAP_on_val);
+        }
+        else if ((instr & 0b1111_1000) >> 3) == 7 {
+            trace!("SRL r8");
+            let reg = R8::from_mask(instr, 0b0000_0111);
+            return self.unary_operation_on_r8(reg, perform_SRL_on_val);
+        }
+        else {
+            debug!("Opcode {:#04X} not managed yet", instr);
+            todo!();
+        }
     }
 
 

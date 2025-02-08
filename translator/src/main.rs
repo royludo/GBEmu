@@ -1,6 +1,6 @@
 use std::{collections::HashMap, fs::{File, OpenOptions}, io::{BufRead, BufReader, Write}, path::Path};
 
-use opcode_parser::{self, parse_opcode_file, OpcodeFile};
+use opcode_parser::{self, parse_opcode_file, Opcode, OpcodeFile};
 use regex::Regex;
 
 #[derive(Debug)]
@@ -86,7 +86,7 @@ fn main() {
         }
         else {
             let hex_opcode = code_line_map.get(&code_line).unwrap();
-            result_hex_code.push(*hex_opcode);
+            result_hex_code.append(&mut hex_opcode.clone());
             if !n8_vals.is_empty() {
                 result_hex_code.push(n8_vals[0]);
             }
@@ -111,13 +111,11 @@ fn file_to_string(path: impl AsRef<Path>) -> Vec<String> {
     return bufreader.lines().map(|e| e.unwrap()).collect::<Vec<String>>();
 }
 
-fn process_opcodes(opcode_file: OpcodeFile) -> HashMap<String, u8> {
+fn process_opcodes(opcode_file: OpcodeFile) -> HashMap<String, Vec<u8>> {
 
-    let mut map: HashMap<String, u8> = HashMap::new();
+    let mut map: HashMap<String, Vec<u8>> = HashMap::new();
 
-    for (hexcode, opcode) in opcode_file.unprefixed {
-        //println!("{} -> {:?}", hexcode, opcode);
-
+    fn _generate_bytecode(hexcode: String, opcode: Opcode) -> (String, u8) {
         let label = opcode.mnemonic;
         let mut operand_strings: Vec<String> = vec![];
         for operand in opcode.operands {
@@ -144,7 +142,21 @@ fn process_opcodes(opcode_file: OpcodeFile) -> HashMap<String, u8> {
 
         println!("Line: {} -> {}", line, hexcode);
         let hexval = u8::from_str_radix(hexcode.trim_start_matches("0x"), 16).unwrap();
-        map.insert(line, hexval);
+
+        return (line, hexval);
+    }
+
+
+    for (hexcode, opcode) in opcode_file.unprefixed {
+        //println!("{} -> {:?}", hexcode, opcode);
+        let (line, hexval) = _generate_bytecode(hexcode, opcode);
+        map.insert(line, vec![hexval]);
+    }
+
+    for (hexcode, opcode) in opcode_file.cbprefixed {
+        //println!("{} -> {:?}", hexcode, opcode);
+        let (line, hexval) = _generate_bytecode(hexcode, opcode);
+        map.insert(line, vec![0xCB, hexval]);
     }
 
     return map;

@@ -1,3 +1,5 @@
+#![allow(non_snake_case)]
+
 use log::trace;
 
 use crate::cpu::{OpResult, CPU};
@@ -128,6 +130,95 @@ pub fn perform_DEC_on_val(cpu: &mut CPU, val: u8) -> u8 {
     cpu.f.set_z(result == 0);
     cpu.f.set_n(true);
     cpu.f.set_h(is_half_carry);
+    return result;
+}
+
+pub fn perform_RLC_on_val(cpu: &mut CPU, val: u8) -> u8 {
+    let result = val.rotate_left(1);
+    cpu.f.set_z(result == 0);
+    cpu.f.set_n(false);
+    cpu.f.set_h(false);
+    cpu.f.set_c(result & 0x01 == 1);
+    return result;
+}
+
+pub fn perform_RRC_on_val(cpu: &mut CPU, val: u8) -> u8 {
+    let result = val.rotate_right(1);
+    cpu.f.set_z(result == 0);
+    cpu.f.set_n(false);
+    cpu.f.set_h(false);
+    cpu.f.set_c(val & 0x01 == 1);
+    return result;
+}
+
+pub fn perform_RL_on_val(cpu: &mut CPU, val: u8) -> u8 {
+    let last_bit = (val & 0b1000_0000) >> 7;
+    let carry = cpu.f.c() as u8;
+    let mut result = val << 1;
+    cpu.f.set_c(last_bit == 1);
+    result = result | carry;
+
+    cpu.f.set_z(result == 0);
+    cpu.f.set_n(false);
+    cpu.f.set_h(false);
+
+    return result;
+}
+
+pub fn perform_RR_on_val(cpu: &mut CPU, val: u8) -> u8 {
+    let first_bit = val & 0b0000_0001;
+    let carry = cpu.f.c() as u8;
+    let mut result = val >> 1;
+    cpu.f.set_c(first_bit == 1);
+    result = result | (carry << 7);
+
+    cpu.f.set_z(result == 0);
+    cpu.f.set_n(false);
+    cpu.f.set_h(false);
+
+    return result;
+}
+
+pub fn perform_SLA_on_val(cpu: &mut CPU, val: u8) -> u8 {
+    let last_bit = (val & 0b1000_0000) >> 7;
+    let result = val << 1;
+    cpu.f.set_z(result == 0);
+    cpu.f.set_n(false);
+    cpu.f.set_h(false);
+    cpu.f.set_c(last_bit == 1);
+    return result;
+}
+
+pub fn perform_SRA_on_val(cpu: &mut CPU, val: u8) -> u8 {
+    let last_bit_same_pos = val & 0b1000_0000;
+    let first_bit = val & 0b0000_0001;
+    let mut result = val >> 1;
+    result = result | last_bit_same_pos; 
+    cpu.f.set_z(result == 0);
+    cpu.f.set_n(false);
+    cpu.f.set_h(false);
+    cpu.f.set_c(first_bit == 1);
+    return result;
+}
+
+pub fn perform_SRL_on_val(cpu: &mut CPU, val: u8) -> u8 {
+    let first_bit = val & 0b0000_0001;
+    let result = val >> 1;
+    cpu.f.set_z(result == 0);
+    cpu.f.set_n(false);
+    cpu.f.set_h(false);
+    cpu.f.set_c(first_bit == 1);
+    return result;
+}
+
+pub fn perform_SWAP_on_val(cpu: &mut CPU, val: u8) -> u8 {
+    let hi_bits = (val & 0b1111_0000) >> 4;
+    let lo_bits = (val & 0b0000_1111) << 4;
+    let result = hi_bits | lo_bits;
+    cpu.f.set_z(result == 0);
+    cpu.f.set_n(false);
+    cpu.f.set_h(false);
+    cpu.f.set_c(false);
     return result;
 }
 
@@ -486,6 +577,205 @@ mod tests {
         assert!(cpu.f.h() == true);
         assert!(cpu.f.c() == true);
         assert!(cpu.a == 0x02);
+    }
+
+    #[test]
+    fn test_rlc_nocarry() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0b0101_0011;
+        let result = perform_RLC_on_val(&mut cpu, val);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == false);
+        assert!(result == 0b1010_0110);
+    }
+
+    #[test]
+    fn test_rlc_withcarry() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0b1101_0011;
+        let result = perform_RLC_on_val(&mut cpu, val);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == true);
+        assert!(result == 0b1010_0111);
+    }
+
+    #[test]
+    fn test_rlc_zero() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0;
+        let result = perform_RLC_on_val(&mut cpu, val);
+        assert!(cpu.f.z() == true);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == false);
+        assert!(result == 0);
+    }
+
+    #[test]
+    fn test_rl_nocarry() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0b0101_0011;
+        let result = perform_RL_on_val(&mut cpu, val);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == false);
+        assert!(result == 0b1010_0110);
+    }
+
+    #[test]
+    fn test_rl_carry_already_set() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0b0101_0011;
+        cpu.f.set_c(true);
+        let result = perform_RL_on_val(&mut cpu, val);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == false);
+        assert!(result == 0b1010_0111);
+    }
+
+    #[test]
+    fn test_rl_double_carry() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0b1101_0011;
+        cpu.f.set_c(true);
+        let result = perform_RL_on_val(&mut cpu, val);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == true);
+        assert!(result == 0b1010_0111);
+    }
+
+    #[test]
+    fn test_rl_carry_only_after() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0b1101_0011;
+        let result = perform_RL_on_val(&mut cpu, val);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == true);
+        assert!(result == 0b1010_0110);
+    }
+
+    #[test]
+    fn test_rr_nocarry() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0b1101_0010;
+        let result = perform_RR_on_val(&mut cpu, val);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == false);
+        assert!(result == 0b0110_1001);
+    }
+
+    #[test]
+    fn test_rr_carry_already_set() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0b1101_0010;
+        cpu.f.set_c(true);
+        let result = perform_RR_on_val(&mut cpu, val);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == false);
+        assert!(result == 0b1110_1001);
+    }
+
+    #[test]
+    fn test_rr_double_carry() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0b1101_0011;
+        cpu.f.set_c(true);
+        let result = perform_RR_on_val(&mut cpu, val);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == true);
+        assert!(result == 0b1110_1001);
+    }
+
+    #[test]
+    fn test_rr_carry_only_after() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0b1101_0011;
+        let result = perform_RR_on_val(&mut cpu, val);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == true);
+        assert!(result == 0b0110_1001);
+    }
+
+    #[test]
+    fn test_sla() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0b1101_0011;
+        let result = perform_SLA_on_val(&mut cpu, val);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == true);
+        assert!(result == 0b1010_0110);
+    }
+
+    #[test]
+    fn test_sra() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0b1101_0011;
+        let result = perform_SRA_on_val(&mut cpu, val);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == true);
+        assert!(result == 0b1110_1001);
+    }
+
+    #[test]
+    fn test_srl() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0b1101_0011;
+        let result = perform_SRL_on_val(&mut cpu, val);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == true);
+        assert!(result == 0b0110_1001);
+    }
+
+    #[test]
+    fn test_swap() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0b1001_0011;
+        let result = perform_SWAP_on_val(&mut cpu, val);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == false);
+        assert!(result == 0b0011_1001);
     }
 
 
