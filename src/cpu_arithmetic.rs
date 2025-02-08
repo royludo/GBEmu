@@ -222,6 +222,24 @@ pub fn perform_SWAP_on_val(cpu: &mut CPU, val: u8) -> u8 {
     return result;
 }
 
+pub fn perform_BIT_on_val(cpu: &mut CPU, val: u8, bit_index: u8) -> OpResult {
+    let bit = val & (0b0000_0001 << bit_index); // bit is not aligned right
+    cpu.f.set_z(bit == 0);
+    cpu.f.set_n(false);
+    cpu.f.set_h(true);
+    return OpResult::default();
+}
+
+pub fn perform_RES_on_val(cpu: &mut CPU, val: u8, bit_index: u8) -> u8 {
+    let result = val & !(0b0000_0001 << bit_index);
+    return result;
+}
+
+pub fn perform_SET_on_val(cpu: &mut CPU, val: u8, bit_index: u8) -> u8 {
+    let result = val | (0b0000_0001 << bit_index);
+    return result;
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -776,6 +794,28 @@ mod tests {
         assert!(cpu.f.h() == false);
         assert!(cpu.f.c() == false);
         assert!(result == 0b0011_1001);
+    }
+
+    #[test]
+    fn test_bit_r8() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let val = 0b1001_0011;
+        let _ = perform_BIT_on_val(&mut cpu, val, 0);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == true);
+        assert!(cpu.f.c() == false);
+        let _ = perform_BIT_on_val(&mut cpu, val, 1);
+        assert!(cpu.f.z() == false);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == true);
+        assert!(cpu.f.c() == false);
+        let _ = perform_BIT_on_val(&mut cpu, val, 2);
+        assert!(cpu.f.z() == true);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == true);
+        assert!(cpu.f.c() == false);
     }
 
 

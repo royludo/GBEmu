@@ -56,7 +56,11 @@ pub enum MicroOp {
     ReadFromHLPointerAndDoSomething(fn(&mut CPU, u8) -> OpResult),
     ReadNextByteAndDoSomething(fn(&mut CPU, u8) -> OpResult),
 
-    ReadFromHLPointerAndDoSOmethingIntoBuffer(fn(&mut CPU, u8) -> u8),
+    ReadFromHLPointerAndDoSomethingIntoBuffer(fn(&mut CPU, u8) -> u8),
+
+    ReadFromHLPointerAndDoBitOps(fn(&mut CPU, u8, u8) -> OpResult, u8),
+
+    ReadFromHLPointerAndDoBitOpsIntoBuffer(fn(&mut CPU, u8, u8) -> u8, u8),
 
 }
 
@@ -436,49 +440,72 @@ impl<'a> CPU<'a> {
     pub fn process_cbprefixed_instr(&mut self, instr: u8, opcode_info: &Opcode) -> OpResult {
         trace!("Process CB opcode: {:#04X} {:#010b}", instr, instr);
 
-        if ((instr & 0b1111_1000) >> 3) == 0 {
-            trace!("RLC r8");
-            let reg = R8::from_mask(instr, 0b0000_0111);
-            return self.unary_operation_on_r8(reg, perform_RLC_on_val);
+        let first_2_bits = (instr & 0b1100_0000) >> 6;
+        if first_2_bits == 0 {
+            if ((instr & 0b1111_1000) >> 3) == 0 {
+                trace!("RLC r8");
+                let reg = R8::from_mask(instr, 0b0000_0111);
+                return self.unary_operation_on_r8(reg, perform_RLC_on_val);
+            }
+            else if ((instr & 0b1111_1000) >> 3) == 1 {
+                trace!("RRC r8");
+                let reg = R8::from_mask(instr, 0b0000_0111);
+                return self.unary_operation_on_r8(reg, perform_RRC_on_val);
+            }
+            else if ((instr & 0b1111_1000) >> 3) == 2 {
+                trace!("RL r8");
+                let reg = R8::from_mask(instr, 0b0000_0111);
+                return self.unary_operation_on_r8(reg, perform_RL_on_val);
+            }
+            else if ((instr & 0b1111_1000) >> 3) == 3 {
+                trace!("RR r8");
+                let reg = R8::from_mask(instr, 0b0000_0111);
+                return self.unary_operation_on_r8(reg, perform_RR_on_val);
+            }
+            else if ((instr & 0b1111_1000) >> 3) == 4 {
+                trace!("SLA r8");
+                let reg = R8::from_mask(instr, 0b0000_0111);
+                return self.unary_operation_on_r8(reg, perform_SLA_on_val);
+            }
+            else if ((instr & 0b1111_1000) >> 3) == 5 {
+                trace!("SRA r8");
+                let reg = R8::from_mask(instr, 0b0000_0111);
+                return self.unary_operation_on_r8(reg, perform_SRA_on_val);
+            }
+            else if ((instr & 0b1111_1000) >> 3) == 6 {
+                trace!("SWAP r8");
+                let reg = R8::from_mask(instr, 0b0000_0111);
+                return self.unary_operation_on_r8(reg, perform_SWAP_on_val);
+            }
+            else if ((instr & 0b1111_1000) >> 3) == 7 {
+                trace!("SRL r8");
+                let reg = R8::from_mask(instr, 0b0000_0111);
+                return self.unary_operation_on_r8(reg, perform_SRL_on_val);
+            }
+            else {
+                panic!("An opcode was not managed, should not happen here");
+            }
         }
-        else if ((instr & 0b1111_1000) >> 3) == 1 {
-            trace!("RRC r8");
+        else if first_2_bits == 1 {
+            trace!("BIT u3 r8");
             let reg = R8::from_mask(instr, 0b0000_0111);
-            return self.unary_operation_on_r8(reg, perform_RRC_on_val);
+            let bit_index = (instr & 0b0011_1000) >> 3;
+            return self.read_r8_and_do_bit_ops_1HL_cycle(reg, bit_index, perform_BIT_on_val);
         }
-        else if ((instr & 0b1111_1000) >> 3) == 2 {
-            trace!("RL r8");
+        else if first_2_bits == 2 {
+            trace!("RES u3 r8");
             let reg = R8::from_mask(instr, 0b0000_0111);
-            return self.unary_operation_on_r8(reg, perform_RL_on_val);
+            let bit_index = (instr & 0b0011_1000) >> 3;
+            return self.read_r8_and_do_bit_ops_2HL_cycle(reg, bit_index, perform_RES_on_val);
         }
-        else if ((instr & 0b1111_1000) >> 3) == 3 {
-            trace!("RR r8");
+        else if first_2_bits == 3 {
+            trace!("SET u3 r8");
             let reg = R8::from_mask(instr, 0b0000_0111);
-            return self.unary_operation_on_r8(reg, perform_RR_on_val);
-        }
-        else if ((instr & 0b1111_1000) >> 3) == 4 {
-            trace!("SLA r8");
-            let reg = R8::from_mask(instr, 0b0000_0111);
-            return self.unary_operation_on_r8(reg, perform_SLA_on_val);
-        }
-        else if ((instr & 0b1111_1000) >> 3) == 5 {
-            trace!("SRA r8");
-            let reg = R8::from_mask(instr, 0b0000_0111);
-            return self.unary_operation_on_r8(reg, perform_SRA_on_val);
-        }
-        else if ((instr & 0b1111_1000) >> 3) == 6 {
-            trace!("SWAP r8");
-            let reg = R8::from_mask(instr, 0b0000_0111);
-            return self.unary_operation_on_r8(reg, perform_SWAP_on_val);
-        }
-        else if ((instr & 0b1111_1000) >> 3) == 7 {
-            trace!("SRL r8");
-            let reg = R8::from_mask(instr, 0b0000_0111);
-            return self.unary_operation_on_r8(reg, perform_SRL_on_val);
+            let bit_index = (instr & 0b0011_1000) >> 3;
+            return self.read_r8_and_do_bit_ops_2HL_cycle(reg, bit_index, perform_SET_on_val);
         }
         else {
-            debug!("Opcode {:#04X} not managed yet", instr);
-            todo!();
+            panic!("An opcode was not managed, should not happen here");
         }
     }
 
@@ -540,13 +567,25 @@ impl<'a> CPU<'a> {
                 let val = self.bus.mem_read(self.pc);
                 return func(self, val);
             },
-            MicroOp::ReadFromHLPointerAndDoSOmethingIntoBuffer(func) => {
+            MicroOp::ReadFromHLPointerAndDoSomethingIntoBuffer(func) => {
                 let addr = self.read_hl();
                 let val = self.bus.mem_read(addr);
                 let result_val = func(self, val);
                 self.instr_additional_bytes.push(result_val);
                 return OpResult{ incr_pc: 0, queue_micro_op: vec![], incr_cycle: 4 };
             },
+            MicroOp::ReadFromHLPointerAndDoBitOps(func, bit_index) => {
+                let addr = self.read_hl();
+                let val = self.bus.mem_read(addr);
+                return func(self, val, bit_index);
+            },
+            MicroOp::ReadFromHLPointerAndDoBitOpsIntoBuffer(func, bit_index) => {
+                let addr = self.read_hl();
+                let val = self.bus.mem_read(addr);
+                let result_val = func(self, val, bit_index);
+                self.instr_additional_bytes.push(result_val);
+                return OpResult{ incr_pc: 0, queue_micro_op: vec![], incr_cycle: 4 };
+            },   
             
             
         }
@@ -597,6 +636,39 @@ impl<'a> CPU<'a> {
         }
     }
 
+    pub fn read_r8_and_do_bit_ops_1HL_cycle(&mut self, reg: R8, bit_index: u8, func: fn(&mut CPU, u8, u8) -> OpResult) -> OpResult {
+        let micro_op = self.read_from_r8(reg);
+        match micro_op {
+            MicroOpR8Read::InstantRead(val) => {
+                return func(self, val, bit_index);
+            },
+            MicroOpR8Read::ReadFromHL => 
+                return OpResult{ 
+                    incr_pc: 0, 
+                    queue_micro_op: vec![MicroOp::ReadFromHLPointerAndDoBitOps(func, bit_index)],
+                    incr_cycle: 4 }
+        }
+    }
+
+    pub fn read_r8_and_do_bit_ops_2HL_cycle(&mut self, reg: R8, bit_index: u8, func: fn(&mut CPU, u8, u8) -> u8) -> OpResult {
+        let micro_op = self.read_from_r8(reg);
+        match micro_op {
+            MicroOpR8Read::InstantRead(val) => {
+                let result_val = func(self, val, bit_index);
+                let _ = self.write_to_r8(reg, result_val); // guaranteed to be InstantWrite
+                return OpResult::default();
+            },
+            MicroOpR8Read::ReadFromHL => 
+                return OpResult{ 
+                    incr_pc: 0, 
+                    queue_micro_op: vec![
+                        MicroOp::ReadFromHLPointerAndDoBitOpsIntoBuffer(func, bit_index),
+                        MicroOp::WriteBufferToHLPointer
+                        ],
+                    incr_cycle: 4 }
+        }
+    }
+
     pub fn unary_operation_on_r8(&mut self, reg: R8, func: fn(&mut CPU, u8) -> u8) -> OpResult {
         let micro_op1 = self.read_from_r8(reg);
         match micro_op1 {
@@ -609,7 +681,7 @@ impl<'a> CPU<'a> {
                 return OpResult{ 
                     incr_pc: 0, 
                     queue_micro_op: vec![
-                        MicroOp::ReadFromHLPointerAndDoSOmethingIntoBuffer(func),
+                        MicroOp::ReadFromHLPointerAndDoSomethingIntoBuffer(func),
                         MicroOp::WriteBufferToHLPointer
                         ], 
                     incr_cycle: 4 };

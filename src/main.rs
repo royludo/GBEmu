@@ -54,7 +54,7 @@ fn main() {
     cpu.pc = 0x0100;
     cpu.b = 0xFF;
     cpu.c = 0x01;
-    cpu.write_hl(0x107);
+    cpu.write_hl(0x109);
     let mut clock = Clock::new(clock::ClockMode::Step, &mut cpu);
     clock.start();
 }
