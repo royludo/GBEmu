@@ -8,6 +8,7 @@ enum Token {
     OpCode(String),
     Reg(String),
     Imm8(u8),
+    Imm16(u16)
 }
 
 fn main() {
@@ -40,9 +41,15 @@ fn main() {
                 println!(">> {}", arg);
                 if let Some(had_prefix) = arg.strip_prefix("0x") {
                     println!(">> is HEX: {}", had_prefix);
-                    let hex_val = u8::from_str_radix(had_prefix, 16).unwrap();
-                    println!(">> is hex val: {:#04X}", hex_val);
-                    tokens.push(Token::Imm8(hex_val));
+                    if let Ok(hex_val) = u8::from_str_radix(had_prefix, 16) {
+                        println!(">> is hex val: {:#04X}", hex_val);
+                        tokens.push(Token::Imm8(hex_val));
+                    }
+                    else if let Ok(hex_val) = u16::from_str_radix(had_prefix, 16) {
+                        println!(">> is hex val: {:#04X}", hex_val);
+                        tokens.push(Token::Imm16(hex_val));
+                    }
+                    
                 }
                 else {
                     println!(">> is reg: {}", arg.to_uppercase());
@@ -57,6 +64,7 @@ fn main() {
         // build generic line from tokens
         let mut code_line = String::new();
         let mut n8_vals: Vec<u8> = vec![];
+        let mut n16_vals: Vec<u16> = vec![];
         for token in tokens {
             match token {
                 Token::OpCode(opcode_label) => {
@@ -71,6 +79,10 @@ fn main() {
                     code_line.push_str("n8, ");
                     n8_vals.push(val);
                 },
+                Token::Imm16(val) => {
+                    code_line.push_str("n16, ");
+                    n16_vals.push(val);
+                },
             }
         }
         code_line = code_line.trim_end_matches(", ").trim().to_owned();
@@ -79,6 +91,9 @@ fn main() {
 
         if n8_vals.len() > 1 {
             panic!("Cannot manage more than one imm8 val on a line");
+        }
+        if n16_vals.len() > 1 {
+            panic!("Cannot manage more than one imm16 val on a line");
         }
 
         if !code_line_map.contains_key(&code_line) {
@@ -89,6 +104,12 @@ fn main() {
             result_hex_code.append(&mut hex_opcode.clone());
             if !n8_vals.is_empty() {
                 result_hex_code.push(n8_vals[0]);
+            }
+            if !n16_vals.is_empty() {
+                let b1 = ((n16_vals[0] & 0xFF00) >> 8) as u8;
+                let b2 = (n16_vals[0] & 0x00FF) as u8;
+                result_hex_code.push(b2);
+                result_hex_code.push(b1);
             }
         }
 

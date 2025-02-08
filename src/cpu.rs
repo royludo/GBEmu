@@ -18,6 +18,9 @@ impl R8 {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct R16(u8);
+
 #[bitfield(u8)]
 pub struct Freg {
     #[bits(4)]
@@ -61,6 +64,9 @@ pub enum MicroOp {
     ReadFromHLPointerAndDoBitOps(fn(&mut CPU, u8, u8) -> OpResult, u8),
 
     ReadFromHLPointerAndDoBitOpsIntoBuffer(fn(&mut CPU, u8, u8) -> u8, u8),
+
+    BufferCurrentByteAndIncrPC,
+    WriteBufferToR16(R16)
 
 }
 
@@ -136,9 +142,12 @@ impl<'a> Display for CPU<'a> {
         write!(f, 
             "\na: {:#04X} f: {}\t\tb: {:#04X} c: {:#04X}\t\td: {:#04X} e: {:#04X}\t\th: {:#04X} l: {:#04X}
 sp: {:#06X} pc: {:#06X}
+internal buffer: {:?}
 mem@0x0100: {}"
         , self.a, self.f, self.b, self.c, self.d, self.e, self.h, self.l,
-        self.sp, self.pc, self.bus.memory[0x0100..0x0110].iter().map(|e| format!("{:#04X}", e)).collect::<Vec<String>>().join(" "))
+        self.sp, self.pc, 
+        self.instr_additional_bytes,
+        self.bus.memory[0x0100..0x0110].iter().map(|e| format!("{:#04X}", e)).collect::<Vec<String>>().join(" "))
     }
 }
 
@@ -274,6 +283,9 @@ impl<'a> CPU<'a> {
             debug!("Perform micro-op {:?}", micro_op);
 
             let op_result = self.resolve_micro_op(micro_op);
+            debug!("Op result: {:?}", op_result);
+            debug!("{}", self);
+
             return op_result;
         }
     }
@@ -288,8 +300,22 @@ impl<'a> CPU<'a> {
             return OpResult::default();
         }
         else if instr & 0b1100_0000 == 0x00 { // block 0
+
+            if instr & 0b1100_1111 == 1 {
+                trace!("LD r16, imm16");
+                let dest_reg = (instr & 0b0011_0000) >> 4;
+                return OpResult{ 
+                    incr_pc: 1, 
+                    queue_micro_op: vec![
+                        MicroOp::BufferCurrentByteAndIncrPC,
+                        MicroOp::BufferCurrentByteAndIncrPC,
+                        MicroOp::WriteBufferToR16(R16(dest_reg))
+                        ], 
+                    incr_cycle: 4 };
+            }   
+            
             // opcodes of the form 0x[0..=3]6 or 0x[0..=3]E
-            if (instr & 0b1111_0000) >> 4 < 4 && (instr & 0b0000_1111 == 0x06 || instr & 0b0000_1111 == 0x0E) {
+            else if (instr & 0b1111_0000) >> 4 < 4 && (instr & 0b0000_1111 == 0x06 || instr & 0b0000_1111 == 0x0E) {
                 trace!("LD imm8");
                 let dest_reg = (instr & 0b0011_1000) >> 3;
                 trace!("Into: {:#04X}", dest_reg);
@@ -544,6 +570,10 @@ impl<'a> CPU<'a> {
                 self.instr_additional_bytes.push(self.bus.mem_read(self.pc));
                 return OpResult{ incr_pc: 0, queue_micro_op: vec![], incr_cycle: 4};
             },
+            MicroOp::BufferCurrentByteAndIncrPC => {
+                self.instr_additional_bytes.push(self.bus.mem_read(self.pc));
+                return OpResult{ incr_pc: 1, queue_micro_op: vec![], incr_cycle: 4};
+            },
             MicroOp::WriteBufferToHLPointer => {
                 let addr = self.read_hl();
                 if self.instr_additional_bytes.len() != 1 {
@@ -585,6 +615,16 @@ impl<'a> CPU<'a> {
                 let result_val = func(self, val, bit_index);
                 self.instr_additional_bytes.push(result_val);
                 return OpResult{ incr_pc: 0, queue_micro_op: vec![], incr_cycle: 4 };
+            },
+            MicroOp::WriteBufferToR16(r16) => {
+                if self.instr_additional_bytes.len() != 2 {
+                    panic!("Length of cpu byte buffer is {} and not 2, undefined behavior", self.instr_additional_bytes.len());
+                }
+                let byte2 = self.instr_additional_bytes.pop().unwrap();
+                let byte1 = self.instr_additional_bytes.pop().unwrap();
+                let byte16 = ((byte2 as u16) << 8) | byte1 as u16;
+                self.write_to_r16(r16, byte16);
+                return OpResult{ incr_pc: 0, queue_micro_op: vec![], incr_cycle: 0 };
             },   
             
             
@@ -618,6 +658,16 @@ impl<'a> CPU<'a> {
             R8(5) => {self.l = val; return MicroOpR8Write::InstantWrite;},
             R8(6) => return MicroOpR8Write::WriteToHL,
             R8(7) => {self.a = val; return MicroOpR8Write::InstantWrite;},
+            _ => panic!("reg number too high")
+        }
+    }
+
+    pub fn write_to_r16(&mut self, reg: R16, val: u16) {
+        match reg {
+            R16(0) => self.write_bc(val),
+            R16(1) => self.write_de(val),
+            R16(2) => self.write_hl(val),
+            R16(3) => self.sp = val,
             _ => panic!("reg number too high")
         }
     }
