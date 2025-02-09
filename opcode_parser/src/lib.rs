@@ -6,7 +6,9 @@ use std::{collections::HashMap, fmt::Display, fs::File, io::BufReader, path::Pat
 pub struct Operand {
     pub name: String,
     pub bytes: Option<u8>,
-    pub immediate: bool
+    pub immediate: bool,
+    pub increment: Option<bool>,
+    pub decrement: Option<bool>
 }
 
 #[allow(dead_code)]
@@ -30,7 +32,7 @@ pub struct Opcode {
     pub cycles: Vec<u8>,
     pub operands: Vec<Operand>,
     pub immediate: bool,
-    pub flags: Flags
+    pub flags: Flags,
 }
 
 #[allow(dead_code)]
@@ -53,12 +55,20 @@ impl Display for Opcode {
         return write!(f, "{} {} | {} {} | {} {} {} {}", 
             self.mnemonic, 
             self.operands.iter().map(|e| {
-                let string = if e.immediate {
-                    e.name.clone()
+                let string1 = if e.increment.is_some() {
+                    format!("{}+", e.name)
+                } else if e.decrement.is_some() {
+                    format!("{}-", e.name)
                 } else {
-                    format!("[{}]", e.name)
+                    e.name.clone()
                 };
-                string
+
+                let string2 = if e.immediate {
+                    string1
+                } else {
+                    format!("[{}]", string1)
+                };
+                string2
             }).collect::<Vec<String>>().join(", "),
 
             self.bytes, 

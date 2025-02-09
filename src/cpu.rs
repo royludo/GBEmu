@@ -67,6 +67,8 @@ pub enum MicroOp {
 
     //BufferCurrentByteAndIncrPC,
     WriteBufferToR16(R16),
+    WriteRegAToR16Pointer(R16),
+    WriteR16PointerToRegA(R16),
 
     TickClock,
     IncrPC,
@@ -143,10 +145,10 @@ pub struct CPU<'a> {
 impl<'a> Display for CPU<'a> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, 
-            "\na: {:#04X} f: {}\t\tb: {:#04X} c: {:#04X}\t\td: {:#04X} e: {:#04X}\t\th: {:#04X} l: {:#04X}
-sp: {:#06X} pc: {:#06X}
-internal buffer: {:?}
-mem@0x0100: {}"
+            "\n| a: {:#04X} f: {}\t\tb: {:#04X} c: {:#04X}\t\td: {:#04X} e: {:#04X}\t\th: {:#04X} l: {:#04X}
+| sp: {:#06X} pc: {:#06X}
+| internal buffer: {:?}
+| mem@0x0100: {}"
         , self.a, self.f, self.b, self.c, self.d, self.e, self.h, self.l,
         self.sp, self.pc, 
         self.instr_additional_bytes,
@@ -264,7 +266,6 @@ impl<'a> CPU<'a> {
             for op in micro_ops {
                 self.micro_op_queue.push_back(op);
             }
-            debug!("{}", self);
 
             /*let mut op_result = OpResult{ incr_pc: 0, queue_micro_op: vec![], incr_cycle: 4};
             if let Some(ops) = micro_ops {
@@ -283,6 +284,7 @@ impl<'a> CPU<'a> {
             //debug!("Micro op queue: {:?}", self.micro_op_queue);
             //debug!("OP result: {:?}", op_result);
             self.resolve_micro_op_queue();
+            debug!("{}", self);
             return;
         }
         else {
@@ -297,6 +299,7 @@ impl<'a> CPU<'a> {
 
             return op_result;*/
             self.resolve_micro_op_queue();
+            debug!("{}", self);
             return;
         }
     }
@@ -338,6 +341,24 @@ impl<'a> CPU<'a> {
                     MicroOp::Itik,
                 ];
             }   
+            else if instr & 0b1100_1111 == 2 {
+                trace!("LD [r16], a");
+                let dest_reg = (instr & 0b0011_0000) >> 4;
+                return vec![
+                    MicroOp::TickClock,
+                    MicroOp::WriteRegAToR16Pointer(R16(dest_reg)),
+                    MicroOp::Itik,
+                ];
+            }
+            else if instr & 0b1100_1111 == 0b0000_1010 {
+                trace!("LD a, [r16]");
+                let dest_reg = (instr & 0b0011_0000) >> 4;
+                return vec![
+                    MicroOp::TickClock,
+                    MicroOp::WriteR16PointerToRegA(R16(dest_reg)),
+                    MicroOp::Itik,
+                ];
+            }
             
             // opcodes of the form 0x[0..=3]6 or 0x[0..=3]E
             else if (instr & 0b1111_0000) >> 4 < 4 && (instr & 0b0000_1111 == 0x06 || instr & 0b0000_1111 == 0x0E) {
@@ -348,7 +369,7 @@ impl<'a> CPU<'a> {
                     return vec![
                         MicroOp::Itik,
                         MicroOp::BufferCurrentByte,
-                        MicroOp::Itik,
+                        MicroOp::TickClock,
                         MicroOp::WriteBufferToHLPointer,
                         MicroOp::Itik,
                     ];
@@ -661,6 +682,17 @@ impl<'a> CPU<'a> {
                 let byte16 = ((byte2 as u16) << 8) | byte1 as u16;
                 self.write_to_r16(r16, byte16);
             },
+            MicroOp::WriteRegAToR16Pointer(reg) => {
+                let addr = self.read_from_r16mem(reg);
+                self.bus.mem_write(addr, self.a);
+            },
+            MicroOp::WriteR16PointerToRegA(reg) => {
+                let addr = self.read_from_r16mem(reg);
+                self.a = self.bus.mem_read(addr);
+            },
+
+
+
             MicroOp::TickClock | MicroOp::Itik => panic!("TickClock or Itik not allowed here, should be resolved up in function chain."),
             MicroOp::IncrPC => self.pc += 1,
         }
@@ -696,6 +728,44 @@ impl<'a> CPU<'a> {
             _ => panic!("reg number too high")
         }
     }
+
+    // r16mem -> bc de hl+ hl-
+    pub fn read_from_r16mem(&mut self, reg: R16) -> u16 {
+        match reg {
+            R16(0) => self.read_bc(),
+            R16(1) => self.read_de(),
+            R16(2) => {
+                let val = self.read_hl();
+                self.write_hl(val + 1);
+                val
+            },
+            R16(3) => {
+                let val = self.read_hl();
+                self.write_hl(val - 1);
+                val
+            },
+            _ => panic!("reg number too high")
+        }
+    }
+
+    // r16mem -> bc de hl+ hl-
+    /*pub fn write_to_r16mem(&mut self, reg: R16, val: u16) {
+        match reg {
+            R16(0) => self.write_bc(val),
+            R16(1) => self.write_de(val),
+            R16(2) => {
+                let val = self.read_hl();
+                self.write_hl(val + 1);
+                val
+            },
+            R16(3) => {
+                let val = self.read_hl();
+                self.write_hl(val - 1);
+                val
+            },
+            _ => panic!("reg number too high")
+        }
+    }*/
 
     pub fn write_to_r16(&mut self, reg: R16, val: u16) {
         match reg {

@@ -140,13 +140,27 @@ fn process_opcodes(opcode_file: OpcodeFile) -> HashMap<String, Vec<u8>> {
         let label = opcode.mnemonic;
         let mut operand_strings: Vec<String> = vec![];
         for operand in opcode.operands {
-            let operand_label = if operand.immediate {
+            let mut operand_label = if operand.increment.is_some() {
+                let mut label = operand.name.to_owned();
+                label.push_str("+");
+                label
+            }
+            else if operand.decrement.is_some() {
+                let mut label = operand.name.to_owned();
+                label.push_str("-");
+                label
+            }
+            else {
                 operand.name
+            };
+
+            operand_label = if operand.immediate {
+                operand_label
             }
             else {
                 let mut lbl = String::new();
                 lbl.push_str("[");
-                lbl.push_str(&operand.name);
+                lbl.push_str(&operand_label);
                 lbl.push_str("]");
                 lbl
             };
