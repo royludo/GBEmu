@@ -2,7 +2,7 @@
 
 use log::trace;
 
-use crate::cpu::{OpResult, CPU};
+use crate::cpu::CPU;
 
 
 pub fn check_add_half_carry(a: u8, b: u8) -> bool {
@@ -13,7 +13,7 @@ pub fn check_sub_half_carry(a: u8, b: u8) -> bool {
     return (a & 0xf) < (b & 0xf);
 }
  
-pub fn perform_ADD_to_A(cpu: &mut CPU, val: u8) -> OpResult {
+pub fn perform_ADD_to_A(cpu: &mut CPU, val: u8) {
     let (result, is_overflow) = cpu.a.overflowing_add(val);
     let is_half_carry = check_add_half_carry(cpu.a, val);
     trace!("result: {:#04X} overflow? {}", result, is_overflow);
@@ -22,11 +22,10 @@ pub fn perform_ADD_to_A(cpu: &mut CPU, val: u8) -> OpResult {
     cpu.f.set_n(false);
     cpu.f.set_h(is_half_carry);
     cpu.f.set_c(is_overflow);
-    return OpResult::default();
 }
  
 // ADD and then ADD 1 more if carry is there
-pub fn perform_ADC_to_A(cpu: &mut CPU, val: u8) -> OpResult {
+pub fn perform_ADC_to_A(cpu: &mut CPU, val: u8) {
     let is_carry_present = cpu.f.c() as u8;
     let (result, is_overflow1) = cpu.a.overflowing_add(val);
     let (result2, is_overflow2) = result.overflowing_add(is_carry_present);
@@ -38,10 +37,9 @@ pub fn perform_ADC_to_A(cpu: &mut CPU, val: u8) -> OpResult {
     cpu.f.set_n(false);
     cpu.f.set_h(is_half_carry1 | is_half_carry2);
     cpu.f.set_c(is_overflow1 | is_overflow2);
-    return OpResult::default();
 }
 
-pub fn perform_SUB_from_A(cpu: &mut CPU, val: u8) -> OpResult {
+pub fn perform_SUB_from_A(cpu: &mut CPU, val: u8) {
     let (result, is_overflow) = cpu.a.overflowing_sub(val);
     let is_half_carry = check_sub_half_carry(cpu.a, val);
     trace!("result: {:#04X} overflow? {}", result, is_overflow);
@@ -50,11 +48,10 @@ pub fn perform_SUB_from_A(cpu: &mut CPU, val: u8) -> OpResult {
     cpu.f.set_n(true);
     cpu.f.set_h(is_half_carry);
     cpu.f.set_c(is_overflow);
-    return OpResult::default();
 }
 
 // SUB and then SUB 1 more if carry is there
-pub fn perform_SBC_from_A(cpu: &mut CPU, val: u8) -> OpResult {
+pub fn perform_SBC_from_A(cpu: &mut CPU, val: u8) {
     let is_carry_present = cpu.f.c() as u8;
     let (result, is_overflow1) = cpu.a.overflowing_sub(val);
     let (result2, is_overflow2) = result.overflowing_sub(is_carry_present);
@@ -66,10 +63,9 @@ pub fn perform_SBC_from_A(cpu: &mut CPU, val: u8) -> OpResult {
     cpu.f.set_n(true);
     cpu.f.set_h(is_half_carry1 | is_half_carry2);
     cpu.f.set_c(is_overflow1 | is_overflow2);
-    return OpResult::default();
 }
 
-pub fn perform_AND_to_A(cpu: &mut CPU, val: u8) -> OpResult {
+pub fn perform_AND_to_A(cpu: &mut CPU, val: u8) {
     let result= cpu.a & val;
     trace!("result: {:#04X}", result);
     cpu.a = result;
@@ -77,10 +73,9 @@ pub fn perform_AND_to_A(cpu: &mut CPU, val: u8) -> OpResult {
     cpu.f.set_n(false);
     cpu.f.set_h(true);
     cpu.f.set_c(false);
-    return OpResult::default();
 }
 
-pub fn perform_XOR_to_A(cpu: &mut CPU, val: u8) -> OpResult {
+pub fn perform_XOR_to_A(cpu: &mut CPU, val: u8) {
     let result= cpu.a ^ val;
     trace!("result: {:#04X}", result);
     cpu.a = result;
@@ -88,10 +83,9 @@ pub fn perform_XOR_to_A(cpu: &mut CPU, val: u8) -> OpResult {
     cpu.f.set_n(false);
     cpu.f.set_h(false);
     cpu.f.set_c(false);
-    return OpResult::default();
 }
 
-pub fn perform_OR_to_A(cpu: &mut CPU, val: u8) -> OpResult {
+pub fn perform_OR_to_A(cpu: &mut CPU, val: u8) {
     let result= cpu.a | val;
     trace!("result: {:#04X}", result);
     cpu.a = result;
@@ -99,10 +93,9 @@ pub fn perform_OR_to_A(cpu: &mut CPU, val: u8) -> OpResult {
     cpu.f.set_n(false);
     cpu.f.set_h(false);
     cpu.f.set_c(false);
-    return OpResult::default();
 }
 
-pub fn perform_CP_to_A(cpu: &mut CPU, val: u8) -> OpResult {
+pub fn perform_CP_to_A(cpu: &mut CPU, val: u8) {
     let (result, is_overflow) = cpu.a.overflowing_sub(val);
     let is_half_carry = check_sub_half_carry(cpu.a, val);
     trace!("result: {:#04X} overflow? {}", result, is_overflow);
@@ -110,7 +103,6 @@ pub fn perform_CP_to_A(cpu: &mut CPU, val: u8) -> OpResult {
     cpu.f.set_n(true);
     cpu.f.set_h(is_half_carry);
     cpu.f.set_c(is_overflow);
-    return OpResult::default();
 }
 
 pub fn perform_INC_on_val(cpu: &mut CPU, val: u8) -> u8 {
@@ -222,12 +214,11 @@ pub fn perform_SWAP_on_val(cpu: &mut CPU, val: u8) -> u8 {
     return result;
 }
 
-pub fn perform_BIT_on_val(cpu: &mut CPU, val: u8, bit_index: u8) -> OpResult {
+pub fn perform_BIT_on_val(cpu: &mut CPU, val: u8, bit_index: u8) {
     let bit = val & (0b0000_0001 << bit_index); // bit is not aligned right
     cpu.f.set_z(bit == 0);
     cpu.f.set_n(false);
     cpu.f.set_h(true);
-    return OpResult::default();
 }
 
 pub fn perform_RES_on_val(cpu: &mut CPU, val: u8, bit_index: u8) -> u8 {

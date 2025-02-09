@@ -50,16 +50,18 @@ impl<'a> Clock<'a> {
     pub fn tick(&mut self) {
         debug!("Tick clock {}", self.tick_count);
         //self.cpu.tick();
-        let op_result = self.cpu.do_work();
+        //let op_result = self.cpu.do_work();
+        self.cpu.do_work();
 
         // update cpu state accordingly
-        self.cpu.pc += op_result.incr_pc as u16;
+        /*self.cpu.pc += op_result.incr_pc as u16;
         for op in op_result.queue_micro_op {
             self.cpu.micro_op_queue.push_back(op);
-        }
+        }*/
 
         // update tick accordingly
-        self.tick_count += op_result.incr_cycle as u64;
+        //self.tick_count += op_result.incr_cycle as u64;
+        self.tick_count += 4;
     }
 }
 

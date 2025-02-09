@@ -56,18 +56,21 @@ pub enum MicroOp {
     BufferCurrentByte,
     WriteBufferToHLPointer,
     //AddHLPointerToA,
-    ReadFromHLPointerAndDoSomething(fn(&mut CPU, u8) -> OpResult),
-    ReadNextByteAndDoSomething(fn(&mut CPU, u8) -> OpResult),
+    ReadFromHLPointerAndDoSomething(fn(&mut CPU, u8)),
+    ReadNextByteAndDoSomething(fn(&mut CPU, u8)),
 
     ReadFromHLPointerAndDoSomethingIntoBuffer(fn(&mut CPU, u8) -> u8),
 
-    ReadFromHLPointerAndDoBitOps(fn(&mut CPU, u8, u8) -> OpResult, u8),
+    ReadFromHLPointerAndDoBitOps(fn(&mut CPU, u8, u8), u8),
 
     ReadFromHLPointerAndDoBitOpsIntoBuffer(fn(&mut CPU, u8, u8) -> u8, u8),
 
-    BufferCurrentByteAndIncrPC,
-    WriteBufferToR16(R16)
+    //BufferCurrentByteAndIncrPC,
+    WriteBufferToR16(R16),
 
+    TickClock,
+    IncrPC,
+    Itik, // = IncrPC and then TickClock
 }
 
 #[derive(Debug)]
@@ -220,7 +223,7 @@ impl<'a> CPU<'a> {
 
         let emulation run a fast as possible then sleep for 1/60s (= 1 frame)
      */
-    pub fn do_work(&mut self) -> OpResult {
+    pub fn do_work(&mut self) {
         
         if self.micro_op_queue.is_empty() {
             trace!("Fetch instructions infos");
@@ -231,7 +234,8 @@ impl<'a> CPU<'a> {
                 // PREFIX
                 // signal that it is prefix and return early
                 self.current_is_cb_prefixed = true;
-                return OpResult::default();
+                self.pc += 1;
+                return;
             }
             else {
                 if self.current_is_cb_prefixed {
@@ -251,11 +255,15 @@ impl<'a> CPU<'a> {
             };
             debug!("Opcode info: {}", opcode_info);
 
-            let op_result = match self.current_instr {
+            let micro_ops  = match self.current_instr {
                 CurrentInstruction::Unprefixed(instr) => self.process_unprefixed_instr(instr, &opcode_info),
                 CurrentInstruction::CBPrefixed(instr) => self.process_cbprefixed_instr(instr, &opcode_info),
             };
-            debug!("Op result: {:?}", op_result);
+            debug!("MicroOps: {:?}", micro_ops);
+            assert!(micro_ops.len() > 0, "MicroOp vec cannot be empty, should at least contain TickClock micro instruction");
+            for op in micro_ops {
+                self.micro_op_queue.push_back(op);
+            }
             debug!("{}", self);
 
             /*let mut op_result = OpResult{ incr_pc: 0, queue_micro_op: vec![], incr_cycle: 4};
@@ -274,10 +282,11 @@ impl<'a> CPU<'a> {
 
             //debug!("Micro op queue: {:?}", self.micro_op_queue);
             //debug!("OP result: {:?}", op_result);
-            return op_result;
+            self.resolve_micro_op_queue();
+            return;
         }
         else {
-            trace!("Process next micro-op");
+            /*trace!("Process next micro-op");
 
             let micro_op = self.micro_op_queue.pop_front().unwrap();
             debug!("Perform micro-op {:?}", micro_op);
@@ -286,32 +295,48 @@ impl<'a> CPU<'a> {
             debug!("Op result: {:?}", op_result);
             debug!("{}", self);
 
-            return op_result;
+            return op_result;*/
+            self.resolve_micro_op_queue();
+            return;
         }
     }
 
+    pub fn resolve_micro_op_queue(&mut self) {
+        trace!("Resolve micro-op queue");
+        while let Some(micro_op) = self.micro_op_queue.pop_front()  {
+            trace!("Tick clock or micro-op: {:?}", micro_op);
+            match micro_op {
+                MicroOp::TickClock => return,
+                MicroOp::Itik => {
+                    self.pc += 1;
+                    return;
+                },
+                m => self.resolve_micro_op(m),
+            }
+        }
+    }
 
-    pub fn process_unprefixed_instr(&mut self, instr: u8, opcode_info: &Opcode) -> OpResult {
+    pub fn process_unprefixed_instr(&mut self, instr: u8, opcode_info: &Opcode) -> Vec<MicroOp> {
         trace!("Process opcode: {:#04X} {:#010b}", instr, instr);
         //debug!("test 0x{:02X?} {}", instr & 0b1100_0000, instr & 0b1100_0000);
 
         if instr == 0x00 {
             trace!("NOP");
-            return OpResult::default();
+            return vec![MicroOp::TickClock];
         }
         else if instr & 0b1100_0000 == 0x00 { // block 0
 
             if instr & 0b1100_1111 == 1 {
                 trace!("LD r16, imm16");
                 let dest_reg = (instr & 0b0011_0000) >> 4;
-                return OpResult{ 
-                    incr_pc: 1, 
-                    queue_micro_op: vec![
-                        MicroOp::BufferCurrentByteAndIncrPC,
-                        MicroOp::BufferCurrentByteAndIncrPC,
-                        MicroOp::WriteBufferToR16(R16(dest_reg))
-                        ], 
-                    incr_cycle: 4 };
+                return vec![
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::WriteBufferToR16(R16(dest_reg)),
+                    MicroOp::Itik,
+                ];
             }   
             
             // opcodes of the form 0x[0..=3]6 or 0x[0..=3]E
@@ -320,10 +345,20 @@ impl<'a> CPU<'a> {
                 let dest_reg = (instr & 0b0011_1000) >> 3;
                 trace!("Into: {:#04X}", dest_reg);
                 if dest_reg == 6 { // HL
-                    return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::BufferCurrentByte, MicroOp::WriteBufferToHLPointer], incr_cycle: 4 };
+                    return vec![
+                        MicroOp::Itik,
+                        MicroOp::BufferCurrentByte,
+                        MicroOp::Itik,
+                        MicroOp::WriteBufferToHLPointer,
+                        MicroOp::Itik,
+                    ];
                 }
                 else {
-                    return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadByteIntoNonHLR8(dest_reg)], incr_cycle: 4 };
+                    return vec![
+                        MicroOp::Itik,
+                        MicroOp::ReadByteIntoNonHLR8(dest_reg),
+                        MicroOp::Itik,
+                    ];
                 }
             }
             else if instr & 0b0000_0111 == 0x04 {
@@ -358,15 +393,23 @@ impl<'a> CPU<'a> {
                     MicroOpR8Read::InstantRead(val) => {
                         let micro_op2 = self.write_to_r8(dest, val);
                         return match micro_op2 {
-                            MicroOpR8Write::InstantWrite => OpResult::default(),
+                            MicroOpR8Write::InstantWrite => vec![MicroOp::Itik], //OpResult::default(),
                             MicroOpR8Write::WriteToHL => 
-                                OpResult{ incr_pc: 0, queue_micro_op: vec![MicroOp::WriteToHLPointerFromR8(src)], incr_cycle: 4 }
+                                vec![
+                                    MicroOp::TickClock,
+                                    MicroOp::WriteToHLPointerFromR8(src),
+                                    MicroOp::Itik
+                                ],
                         }
                     },
                     MicroOpR8Read::ReadFromHL => {
                         // if we have [hl] as source it's guaranteed to have a normal reg as dest,
                         // else its [hl] [hl] which is the special case HALT
-                        return OpResult{ incr_pc: 0, queue_micro_op: vec![MicroOp::ReadFromHLPointerIntoR8(dest)], incr_cycle: 4 };
+                        return vec![
+                            MicroOp::TickClock,
+                            MicroOp::ReadFromHLPointerIntoR8(dest),
+                            MicroOp::Itik
+                        ];
                     },
                 }
             }
@@ -421,35 +464,35 @@ impl<'a> CPU<'a> {
             // imm8 arithmetic
             if instr == 0xC6 {
                 trace!("ADD imm8");
-                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_ADD_to_A)], incr_cycle: 4 };
+                return vec![MicroOp::Itik, MicroOp::ReadNextByteAndDoSomething(perform_ADD_to_A), MicroOp::Itik];
             }
             else if instr == 0xCE {
                 trace!("ADC imm8");
-                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_ADC_to_A)], incr_cycle: 4 };
+                return vec![MicroOp::Itik, MicroOp::ReadNextByteAndDoSomething(perform_ADC_to_A), MicroOp::Itik];
             }
             else if instr == 0xD6 {
                 trace!("SUB imm8");
-                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_SUB_from_A)], incr_cycle: 4 };
+                return vec![MicroOp::Itik, MicroOp::ReadNextByteAndDoSomething(perform_SUB_from_A), MicroOp::Itik];
             }
             else if instr == 0xDE {
                 trace!("SBC imm8");
-                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_SBC_from_A)], incr_cycle: 4 };
+                return vec![MicroOp::Itik, MicroOp::ReadNextByteAndDoSomething(perform_SBC_from_A), MicroOp::Itik];
             }
             else if instr == 0xE6 {
                 trace!("AND imm8");
-                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_AND_to_A)], incr_cycle: 4 };
+                return vec![MicroOp::Itik, MicroOp::ReadNextByteAndDoSomething(perform_AND_to_A), MicroOp::Itik];
             }
             else if instr == 0xEE {
                 trace!("XOR imm8");
-                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_XOR_to_A)], incr_cycle: 4 };
+                return vec![MicroOp::Itik, MicroOp::ReadNextByteAndDoSomething(perform_XOR_to_A), MicroOp::Itik];
             }
             else if instr == 0xF6 {
                 trace!("OR imm8");
-                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_OR_to_A)], incr_cycle: 4 };
+                return vec![MicroOp::Itik, MicroOp::ReadNextByteAndDoSomething(perform_OR_to_A), MicroOp::Itik];
             }
             else if instr == 0xFE {
                 trace!("CP imm8");
-                return OpResult{ incr_pc: 1, queue_micro_op: vec![MicroOp::ReadNextByteAndDoSomething(perform_CP_to_A)], incr_cycle: 4 };
+                return vec![MicroOp::Itik, MicroOp::ReadNextByteAndDoSomething(perform_CP_to_A), MicroOp::Itik];
             }
             else {
                 debug!("Opcode {:#04X} not managed yet", instr);
@@ -463,7 +506,7 @@ impl<'a> CPU<'a> {
 
     }
 
-    pub fn process_cbprefixed_instr(&mut self, instr: u8, opcode_info: &Opcode) -> OpResult {
+    pub fn process_cbprefixed_instr(&mut self, instr: u8, opcode_info: &Opcode) -> Vec<MicroOp> {
         trace!("Process CB opcode: {:#04X} {:#010b}", instr, instr);
 
         let first_2_bits = (instr & 0b1100_0000) >> 6;
@@ -536,13 +579,12 @@ impl<'a> CPU<'a> {
     }
 
 
-    pub fn resolve_micro_op(&mut self, micro_op: MicroOp) -> OpResult {
+    pub fn resolve_micro_op(&mut self, micro_op: MicroOp) {
         match micro_op {
             MicroOp::ReadFromHLPointerIntoR8(reg) => {
                 let addr = self.read_hl();
                 let val = self.bus.mem_read(addr);
                 let _ = self.write_to_r8(reg, val); // has to be InstantWrite
-                return OpResult::default();
             },
             MicroOp::WriteToHLPointerFromR8(reg) => {
                 let addr = self.read_hl();
@@ -551,7 +593,6 @@ impl<'a> CPU<'a> {
                     _ => panic!("Should only be InstantRead"),
                 };
                 self.bus.mem_write(addr, val);
-                return OpResult::default();
             },
             MicroOp::ReadByteIntoNonHLR8(reg) => {
                 match reg {
@@ -564,23 +605,20 @@ impl<'a> CPU<'a> {
                     7 => self.a = self.bus.mem_read(self.pc),
                     _ => panic!("wrong register number, [HL] not possible here"),
                 };
-                return OpResult::default();
             },
             MicroOp::BufferCurrentByte => {
                 self.instr_additional_bytes.push(self.bus.mem_read(self.pc));
-                return OpResult{ incr_pc: 0, queue_micro_op: vec![], incr_cycle: 4};
             },
-            MicroOp::BufferCurrentByteAndIncrPC => {
+            /*MicroOp::BufferCurrentByteAndIncrPC => {
                 self.instr_additional_bytes.push(self.bus.mem_read(self.pc));
                 return OpResult{ incr_pc: 1, queue_micro_op: vec![], incr_cycle: 4};
-            },
+            },*/
             MicroOp::WriteBufferToHLPointer => {
                 let addr = self.read_hl();
                 if self.instr_additional_bytes.len() != 1 {
                     panic!("Length of cpu byte buffer is {} and not 1, undefined behavior", self.instr_additional_bytes.len());
                 }
                 self.bus.mem_write(addr, self.instr_additional_bytes.pop().unwrap());
-                return OpResult::default();
             },
             /*MicroOp::AddHLPointerToA => {
                 let addr = self.read_hl();
@@ -591,30 +629,28 @@ impl<'a> CPU<'a> {
             MicroOp::ReadFromHLPointerAndDoSomething(func) => {
                 let addr = self.read_hl();
                 let val = self.bus.mem_read(addr);
-                return func(self, val);
+                func(self, val);
             },
             MicroOp::ReadNextByteAndDoSomething(func) => {
                 let val = self.bus.mem_read(self.pc);
-                return func(self, val);
+                func(self, val);
             },
             MicroOp::ReadFromHLPointerAndDoSomethingIntoBuffer(func) => {
                 let addr = self.read_hl();
                 let val = self.bus.mem_read(addr);
                 let result_val = func(self, val);
                 self.instr_additional_bytes.push(result_val);
-                return OpResult{ incr_pc: 0, queue_micro_op: vec![], incr_cycle: 4 };
             },
             MicroOp::ReadFromHLPointerAndDoBitOps(func, bit_index) => {
                 let addr = self.read_hl();
                 let val = self.bus.mem_read(addr);
-                return func(self, val, bit_index);
+                func(self, val, bit_index);
             },
             MicroOp::ReadFromHLPointerAndDoBitOpsIntoBuffer(func, bit_index) => {
                 let addr = self.read_hl();
                 let val = self.bus.mem_read(addr);
                 let result_val = func(self, val, bit_index);
                 self.instr_additional_bytes.push(result_val);
-                return OpResult{ incr_pc: 0, queue_micro_op: vec![], incr_cycle: 4 };
             },
             MicroOp::WriteBufferToR16(r16) => {
                 if self.instr_additional_bytes.len() != 2 {
@@ -624,10 +660,9 @@ impl<'a> CPU<'a> {
                 let byte1 = self.instr_additional_bytes.pop().unwrap();
                 let byte16 = ((byte2 as u16) << 8) | byte1 as u16;
                 self.write_to_r16(r16, byte16);
-                return OpResult{ incr_pc: 0, queue_micro_op: vec![], incr_cycle: 0 };
-            },   
-            
-            
+            },
+            MicroOp::TickClock | MicroOp::Itik => panic!("TickClock or Itik not allowed here, should be resolved up in function chain."),
+            MicroOp::IncrPC => self.pc += 1,
         }
     }
 
@@ -672,82 +707,79 @@ impl<'a> CPU<'a> {
         }
     }
 
-    pub fn read_r8_and_do_something(&mut self, reg: R8, func: fn(&mut CPU, u8) -> OpResult) -> OpResult {
+    pub fn read_r8_and_do_something(&mut self, reg: R8, func: fn(&mut CPU, u8)) -> Vec<MicroOp> {
         let micro_op = self.read_from_r8(reg);
         match micro_op {
             MicroOpR8Read::InstantRead(val) => {
-                return func(self, val);
+                func(self, val);
+                return vec![MicroOp::Itik];
             },
             MicroOpR8Read::ReadFromHL => 
-                return OpResult{ 
-                    incr_pc: 0, 
-                    queue_micro_op: vec![MicroOp::ReadFromHLPointerAndDoSomething(func)],
-                    incr_cycle: 4 }
+                return vec![
+                    MicroOp::TickClock,
+                    MicroOp::ReadFromHLPointerAndDoSomething(func),
+                    MicroOp::Itik
+                    ]
         }
     }
 
-    pub fn read_r8_and_do_bit_ops_1HL_cycle(&mut self, reg: R8, bit_index: u8, func: fn(&mut CPU, u8, u8) -> OpResult) -> OpResult {
+    pub fn read_r8_and_do_bit_ops_1HL_cycle(&mut self, reg: R8, bit_index: u8, func: fn(&mut CPU, u8, u8)) -> Vec<MicroOp> {
         let micro_op = self.read_from_r8(reg);
         match micro_op {
             MicroOpR8Read::InstantRead(val) => {
-                return func(self, val, bit_index);
+                func(self, val, bit_index);
+                return vec![MicroOp::Itik];
             },
             MicroOpR8Read::ReadFromHL => 
-                return OpResult{ 
-                    incr_pc: 0, 
-                    queue_micro_op: vec![MicroOp::ReadFromHLPointerAndDoBitOps(func, bit_index)],
-                    incr_cycle: 4 }
+                return vec![
+                    MicroOp::TickClock,
+                    MicroOp::ReadFromHLPointerAndDoBitOps(func, bit_index),
+                    MicroOp::Itik
+                ]
         }
     }
 
-    pub fn read_r8_and_do_bit_ops_2HL_cycle(&mut self, reg: R8, bit_index: u8, func: fn(&mut CPU, u8, u8) -> u8) -> OpResult {
+    pub fn read_r8_and_do_bit_ops_2HL_cycle(&mut self, reg: R8, bit_index: u8, func: fn(&mut CPU, u8, u8) -> u8) -> Vec<MicroOp> {
         let micro_op = self.read_from_r8(reg);
         match micro_op {
             MicroOpR8Read::InstantRead(val) => {
                 let result_val = func(self, val, bit_index);
                 let _ = self.write_to_r8(reg, result_val); // guaranteed to be InstantWrite
-                return OpResult::default();
+                return vec![MicroOp::Itik];
             },
             MicroOpR8Read::ReadFromHL => 
-                return OpResult{ 
-                    incr_pc: 0, 
-                    queue_micro_op: vec![
-                        MicroOp::ReadFromHLPointerAndDoBitOpsIntoBuffer(func, bit_index),
-                        MicroOp::WriteBufferToHLPointer
-                        ],
-                    incr_cycle: 4 }
+                return vec![
+                    MicroOp::TickClock,
+                    MicroOp::ReadFromHLPointerAndDoBitOpsIntoBuffer(func, bit_index),
+                    MicroOp::TickClock,
+                    MicroOp::WriteBufferToHLPointer,
+                    MicroOp::Itik,
+                ]
         }
     }
 
-    pub fn unary_operation_on_r8(&mut self, reg: R8, func: fn(&mut CPU, u8) -> u8) -> OpResult {
+    pub fn unary_operation_on_r8(&mut self, reg: R8, func: fn(&mut CPU, u8) -> u8) -> Vec<MicroOp> {
         let micro_op1 = self.read_from_r8(reg);
         match micro_op1 {
             MicroOpR8Read::InstantRead(val) => {
                 let result_val = func(self, val);
                 let _ = self.write_to_r8(reg, result_val); // guaranteed to be InstantWrite
-                return OpResult::default();
+                return vec![MicroOp::Itik];
             },
             MicroOpR8Read::ReadFromHL => {
-                return OpResult{ 
-                    incr_pc: 0, 
-                    queue_micro_op: vec![
-                        MicroOp::ReadFromHLPointerAndDoSomethingIntoBuffer(func),
-                        MicroOp::WriteBufferToHLPointer
-                        ], 
-                    incr_cycle: 4 };
+                return vec![
+                    MicroOp::TickClock,
+                    MicroOp::ReadFromHLPointerAndDoSomethingIntoBuffer(func),
+                    MicroOp::TickClock,
+                    MicroOp::WriteBufferToHLPointer,
+                    MicroOp::Itik,
+
+                ];
             },
         }
     }
 
-    /*pub fn perform_ADD_to_A(&mut self, val: u8) -> OpResult {
-        let (result, is_overflow) = self.a.overflowing_add(val);
-        trace!("result: {:#04X} overflow? {}", result, is_overflow);
-        self.f.set_z(self.a == 0);
-        self.f.set_h(check_add_half_carry(self.a, val));
-        self.f.set_c(is_overflow);
-        self.a = result;
-        return OpResult::default();
-    }*/
+
 }
 
 
