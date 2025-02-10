@@ -50,6 +50,8 @@ pub enum MicroOp {
     InstantWrite,
     InstantRead(u8),*/
 
+    ClearInternalBuffer,
+
     ReadFromHLPointerIntoR8(R8),
     WriteToHLPointerFromR8(R8),
     ReadByteIntoNonHLR8(u8),
@@ -69,6 +71,9 @@ pub enum MicroOp {
     WriteBufferToR16(R16),
     WriteRegAToR16Pointer(R16),
     WriteR16PointerToRegA(R16),
+
+    // u8 is 0 or 1, which 8-bit part of SP to write, low or high
+    WriteSPByteToBufferAsAddr(u8),
 
     TickClock,
     IncrPC,
@@ -359,6 +364,21 @@ impl<'a> CPU<'a> {
                     MicroOp::Itik,
                 ];
             }
+            else if instr == 0b0000_1000 {
+                trace!("LD [imm16], sp");
+                return vec![
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::TickClock,
+                    MicroOp::WriteSPByteToBufferAsAddr(0),
+                    MicroOp::TickClock,
+                    MicroOp::WriteSPByteToBufferAsAddr(1),
+                    MicroOp::ClearInternalBuffer,
+                    MicroOp::Itik,
+                ];
+            }
             
             // opcodes of the form 0x[0..=3]6 or 0x[0..=3]E
             else if (instr & 0b1111_0000) >> 4 < 4 && (instr & 0b0000_1111 == 0x06 || instr & 0b0000_1111 == 0x0E) {
@@ -602,6 +622,13 @@ impl<'a> CPU<'a> {
 
     pub fn resolve_micro_op(&mut self, micro_op: MicroOp) {
         match micro_op {
+
+            MicroOp::TickClock | MicroOp::Itik => panic!("TickClock or Itik not allowed here, should be resolved up in function chain."),
+            MicroOp::IncrPC => self.pc += 1,
+            MicroOp::ClearInternalBuffer => {
+                self.instr_additional_bytes.clear();
+            },
+
             MicroOp::ReadFromHLPointerIntoR8(reg) => {
                 let addr = self.read_hl();
                 let val = self.bus.mem_read(addr);
@@ -690,11 +717,21 @@ impl<'a> CPU<'a> {
                 let addr = self.read_from_r16mem(reg);
                 self.a = self.bus.mem_read(addr);
             },
-
-
-
-            MicroOp::TickClock | MicroOp::Itik => panic!("TickClock or Itik not allowed here, should be resolved up in function chain."),
-            MicroOp::IncrPC => self.pc += 1,
+            MicroOp::WriteSPByteToBufferAsAddr(byte_part) => {
+                let mut addr = ((self.instr_additional_bytes[1] as u16) << 8) | self.instr_additional_bytes[0] as u16;
+                if byte_part == 1 {
+                    addr += 1;
+                }
+                let byte: u8 = if byte_part == 0 {
+                    // low part
+                    (self.sp & 0x00FF) as u8 
+                } else {
+                    // high part
+                    (self.sp >> 8) as u8
+                };
+                self.bus.mem_write(addr, byte);
+            },
+            
         }
     }
 

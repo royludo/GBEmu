@@ -8,7 +8,8 @@ enum Token {
     OpCode(String),
     Reg(String),
     Imm8(u8),
-    Imm16(u16)
+    Imm16(u16),
+    Addr16(u16)
 }
 
 fn main() {
@@ -21,6 +22,7 @@ fn main() {
 
     let re_opcode = Regex::new(r"^(\w+)\s?").unwrap();
     let re_args = Regex::new(r"^\w+\s(.+)").unwrap();
+    let re_is_pointer = Regex::new(r"\[(\w+)\]").unwrap();
 
     let mut result_hex_code: Vec<u8> = vec![];
    
@@ -39,7 +41,17 @@ fn main() {
             println!("Args: {}", arg_string);
             for arg in arg_string.split(", ") {
                 println!(">> {}", arg);
-                if let Some(had_prefix) = arg.strip_prefix("0x") {
+                let mut pointer_stripped_arg_copy = arg;
+
+                let mut is_pointer = false;
+                if let Some(caps) = re_is_pointer.captures(&arg) {
+                    is_pointer = true;
+                    pointer_stripped_arg_copy = caps.get(1).unwrap().as_str();
+                    println!(">> is pointer with value {}", pointer_stripped_arg_copy);
+                }
+
+
+                if let Some(had_prefix) = pointer_stripped_arg_copy.strip_prefix("0x") {
                     println!(">> is HEX: {}", had_prefix);
                     if let Ok(hex_val) = u8::from_str_radix(had_prefix, 16) {
                         println!(">> is hex val: {:#04X}", hex_val);
@@ -47,7 +59,12 @@ fn main() {
                     }
                     else if let Ok(hex_val) = u16::from_str_radix(had_prefix, 16) {
                         println!(">> is hex val: {:#04X}", hex_val);
-                        tokens.push(Token::Imm16(hex_val));
+                        if is_pointer {
+                            tokens.push(Token::Addr16(hex_val));
+                        }
+                        else {
+                            tokens.push(Token::Imm16(hex_val));
+                        }
                     }
                     
                 }
@@ -83,6 +100,11 @@ fn main() {
                     code_line.push_str("n16, ");
                     n16_vals.push(val);
                 },
+                Token::Addr16(val) => {
+                    code_line.push_str("[a16], ");
+                    n16_vals.push(val);
+                },
+                
             }
         }
         code_line = code_line.trim_end_matches(", ").trim().to_owned();
