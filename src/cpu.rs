@@ -379,6 +379,30 @@ impl<'a> CPU<'a> {
                     MicroOp::Itik,
                 ];
             }
+            else if instr & 0b1100_1111 == 3 {
+                trace!("INC r16");
+                let reg = R16((instr & 0b0011_0000) >> 4);
+                let val = self.read_from_r16(reg);
+                let (result, _) = val.overflowing_add(1);
+                self.store_16_bit_to_buffer(result);
+                return vec![
+                   MicroOp::TickClock,
+                   MicroOp::WriteBufferToR16(reg),
+                   MicroOp::Itik
+                ];
+            }
+            else if instr & 0b1100_1111 == 0b0000_1011 {
+                trace!("DEC r16");
+                let reg = R16((instr & 0b0011_0000) >> 4);
+                let val = self.read_from_r16(reg);
+                let (result, _) = val.overflowing_sub(1);
+                self.store_16_bit_to_buffer(result);
+                return vec![
+                   MicroOp::TickClock,
+                   MicroOp::WriteBufferToR16(reg),
+                   MicroOp::Itik
+                ];
+            }
             
             // opcodes of the form 0x[0..=3]6 or 0x[0..=3]E
             else if (instr & 0b1111_0000) >> 4 < 4 && (instr & 0b0000_1111 == 0x06 || instr & 0b0000_1111 == 0x0E) {
@@ -812,6 +836,23 @@ impl<'a> CPU<'a> {
             R16(3) => self.sp = val,
             _ => panic!("reg number too high")
         }
+    }
+
+    pub fn read_from_r16(&mut self, reg: R16) -> u16 {
+        match reg {
+            R16(0) => self.read_bc(),
+            R16(1) => self.read_de(),
+            R16(2) => self.read_hl(),
+            R16(3) => self.sp,
+            _ => panic!("reg number too high")
+        }
+    }
+
+    pub fn store_16_bit_to_buffer(&mut self, val: u16) {
+        let byte1 = (val & 0xFF) as u8;
+        let byte2 = (val >> 8) as u8;
+        self.instr_additional_bytes.push(byte1);
+        self.instr_additional_bytes.push(byte2);
     }
 
     pub fn read_r8_and_do_something(&mut self, reg: R8, func: fn(&mut CPU, u8)) -> Vec<MicroOp> {

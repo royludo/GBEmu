@@ -53,11 +53,13 @@ fn main() {
 
                 if let Some(had_prefix) = pointer_stripped_arg_copy.strip_prefix("0x") {
                     println!(">> is HEX: {}", had_prefix);
-                    if let Ok(hex_val) = u8::from_str_radix(had_prefix, 16) {
+                    if had_prefix.len() == 2 {
+                        let hex_val = u8::from_str_radix(had_prefix, 16).unwrap();
                         println!(">> is hex val: {:#04X}", hex_val);
                         tokens.push(Token::Imm8(hex_val));
                     }
-                    else if let Ok(hex_val) = u16::from_str_radix(had_prefix, 16) {
+                    else if had_prefix.len() == 4 {
+                        let hex_val = u16::from_str_radix(had_prefix, 16).unwrap();
                         println!(">> is hex val: {:#04X}", hex_val);
                         if is_pointer {
                             tokens.push(Token::Addr16(hex_val));
@@ -65,6 +67,9 @@ fn main() {
                         else {
                             tokens.push(Token::Imm16(hex_val));
                         }
+                    }
+                    else {
+                        panic!("Unrecognized value");
                     }
                     
                 }
