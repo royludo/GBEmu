@@ -449,6 +449,62 @@ impl<'a> CPU<'a> {
                 let reg = R8::from_mask(instr, 0b0011_1000);
                 return self.unary_operation_on_r8(reg, perform_DEC_on_val);
             }
+            else if instr == 0b0000_0111 {
+                trace!("RLCA");
+                let result = perform_RLC_on_val(self, self.a);
+                self.f.set_z(false);
+                self.a = result;
+                return vec![MicroOp::Itik];
+            }
+            else if instr == 0b0000_1111 {
+                trace!("RRCA");
+                let result = perform_RRC_on_val(self, self.a);
+                self.f.set_z(false);
+                self.a = result;
+                return vec![MicroOp::Itik];
+            }
+            else if instr == 0b0001_0111 {
+                trace!("RLA");
+                let result = perform_RL_on_val(self, self.a);
+                self.f.set_z(false);
+                self.a = result;
+                return vec![MicroOp::Itik];
+            }
+            else if instr == 0b0001_1111 {
+                trace!("RRA");
+                let result = perform_RR_on_val(self, self.a);
+                self.f.set_z(false);
+                self.a = result;
+                return vec![MicroOp::Itik];
+            }
+            else if instr == 0b0010_0111 {
+                trace!("DAA");
+                debug!("Opcode {:#04X} not managed yet", instr);
+                todo!();
+            }
+            else if instr == 0b0010_1111 {
+                trace!("CPL");
+                self.a = !self.a;
+                self.f.set_n(true);
+                self.f.set_h(true);
+                return vec![MicroOp::Itik];
+            }
+            else if instr == 0b0011_0111 {
+                trace!("SCF");
+                self.f.set_n(false);
+                self.f.set_h(false);
+                self.f.set_c(true);
+                return vec![MicroOp::Itik];
+            }
+            else if instr == 0b0011_1111 {
+                trace!("CCF");
+                let carry_flag = self.f.c();
+                self.f.set_n(false);
+                self.f.set_h(false);
+                self.f.set_c(!carry_flag);
+                return vec![MicroOp::Itik];
+            }
+
             else {
                 debug!("Opcode {:#04X} not managed yet", instr);
                 todo!();
