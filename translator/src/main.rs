@@ -9,7 +9,8 @@ enum Token {
     Reg(String),
     Imm8(u8),
     Imm16(u16),
-    Addr16(u16)
+    Addr16(u16),
+    E8(u8),
 }
 
 fn main() {
@@ -56,7 +57,15 @@ fn main() {
                     if had_prefix.len() == 2 {
                         let hex_val = u8::from_str_radix(had_prefix, 16).unwrap();
                         println!(">> is hex val: {:#04X}", hex_val);
-                        tokens.push(Token::Imm8(hex_val));
+                        if let Token::OpCode(opcode) = &tokens[0] {
+                            if opcode == "JR" {
+                                tokens.push(Token::E8(hex_val));
+                            }
+                            else {
+                                tokens.push(Token::Imm8(hex_val));
+                            }
+                        }
+                        
                     }
                     else if had_prefix.len() == 4 {
                         let hex_val = u16::from_str_radix(had_prefix, 16).unwrap();
@@ -108,6 +117,10 @@ fn main() {
                 Token::Addr16(val) => {
                     code_line.push_str("[a16], ");
                     n16_vals.push(val);
+                },
+                Token::E8(val) => {
+                    code_line.push_str("e8, ");
+                    n8_vals.push(val);
                 },
                 
             }

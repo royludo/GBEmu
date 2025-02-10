@@ -75,6 +75,8 @@ pub enum MicroOp {
     // u8 is 0 or 1, which 8-bit part of SP to write, low or high
     WriteSPByteToBufferAsAddr(u8),
 
+    JumpAtBuffered8bitOffset,
+
     TickClock,
     IncrPC,
     Itik, // = IncrPC and then TickClock
@@ -504,6 +506,17 @@ impl<'a> CPU<'a> {
                 self.f.set_c(!carry_flag);
                 return vec![MicroOp::Itik];
             }
+            else if instr == 0b0001_1000 {
+                trace!("JR imm8");
+                return vec![
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::TickClock,
+                    MicroOp::JumpAtBuffered8bitOffset,
+                    MicroOp::ClearInternalBuffer,
+                    MicroOp::TickClock, // jump means no need to change PC
+                    ];
+            }
 
             else {
                 debug!("Opcode {:#04X} not managed yet", instr);
@@ -811,6 +824,9 @@ impl<'a> CPU<'a> {
                 self.a = self.bus.mem_read(addr);
             },
             MicroOp::WriteSPByteToBufferAsAddr(byte_part) => {
+                if self.instr_additional_bytes.len() != 2 {
+                    panic!("Length of cpu byte buffer is {} and not 2, undefined behavior", self.instr_additional_bytes.len());
+                }
                 let mut addr = ((self.instr_additional_bytes[1] as u16) << 8) | self.instr_additional_bytes[0] as u16;
                 if byte_part == 1 {
                     addr += 1;
@@ -824,6 +840,17 @@ impl<'a> CPU<'a> {
                 };
                 self.bus.mem_write(addr, byte);
             },
+            MicroOp::JumpAtBuffered8bitOffset => {
+                if self.instr_additional_bytes.len() != 1 {
+                    panic!("Length of cpu byte buffer is {} and not 1, undefined behavior", self.instr_additional_bytes.len());
+                }
+                // casting directly to i16 padds with 0 so we lose the negative
+                // going through i8 then i16 padds with 1 correctly
+                let offset = self.instr_additional_bytes[0] as i8 as i16;
+                trace!("jump offset {:#04X} {:#010b} {}", offset, offset, offset);
+                self.pc = self.pc.checked_add_signed(offset).unwrap();
+            },
+            
             
         }
     }
