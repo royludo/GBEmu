@@ -403,6 +403,18 @@ impl<'a> CPU<'a> {
                    MicroOp::Itik
                 ];
             }
+            else if instr & 0b1100_1111 == 0b0000_1001 {
+                trace!("ADD hl, r16");
+                let reg = R16((instr & 0b0011_0000) >> 4);
+                let val = self.read_from_r16(reg);
+                let result = perform_ADD_to_HL_16(self, val);
+                self.store_16_bit_to_buffer(result);
+                return vec![
+                   MicroOp::TickClock,
+                   MicroOp::WriteBufferToR16(R16(2)),
+                   MicroOp::Itik
+                ];
+            }
             
             // opcodes of the form 0x[0..=3]6 or 0x[0..=3]E
             else if (instr & 0b1111_0000) >> 4 < 4 && (instr & 0b0000_1111 == 0x06 || instr & 0b0000_1111 == 0x0E) {
@@ -438,6 +450,7 @@ impl<'a> CPU<'a> {
                 return self.unary_operation_on_r8(reg, perform_DEC_on_val);
             }
             else {
+                debug!("Opcode {:#04X} not managed yet", instr);
                 todo!();
             }
         }

@@ -12,6 +12,10 @@ pub fn check_add_half_carry(a: u8, b: u8) -> bool {
 pub fn check_sub_half_carry(a: u8, b: u8) -> bool {
     return (a & 0xf) < (b & 0xf);
 }
+
+pub fn check_add_half_carry_u16_high_byte(a: u16, b: u16) -> bool {
+    return (((a & 0x0fff) + (b & 0x0fff)) & 0x1000) == 0x1000;
+}
  
 pub fn perform_ADD_to_A(cpu: &mut CPU, val: u8) {
     let (result, is_overflow) = cpu.a.overflowing_add(val);
@@ -221,13 +225,23 @@ pub fn perform_BIT_on_val(cpu: &mut CPU, val: u8, bit_index: u8) {
     cpu.f.set_h(true);
 }
 
-pub fn perform_RES_on_val(cpu: &mut CPU, val: u8, bit_index: u8) -> u8 {
+pub fn perform_RES_on_val(_cpu: &mut CPU, val: u8, bit_index: u8) -> u8 {
     let result = val & !(0b0000_0001 << bit_index);
     return result;
 }
 
-pub fn perform_SET_on_val(cpu: &mut CPU, val: u8, bit_index: u8) -> u8 {
+pub fn perform_SET_on_val(_cpu: &mut CPU, val: u8, bit_index: u8) -> u8 {
     let result = val | (0b0000_0001 << bit_index);
+    return result;
+}
+
+pub fn perform_ADD_to_HL_16(cpu: &mut CPU, val: u16) -> u16 {
+    let (result, is_overflow) = cpu.read_hl().overflowing_add(val);
+    let is_half_carry = check_add_half_carry_u16_high_byte(cpu.read_hl(), val);
+    trace!("result: {:#06X} overflow? {}", result, is_overflow);
+    cpu.f.set_n(false);
+    cpu.f.set_h(is_half_carry);
+    cpu.f.set_c(is_overflow);
     return result;
 }
 
@@ -807,6 +821,52 @@ mod tests {
         assert!(cpu.f.n() == false);
         assert!(cpu.f.h() == true);
         assert!(cpu.f.c() == false);
+    }
+
+    #[test]
+    fn test_halfcarry_u16_true() {
+        //let mut ctx = setup();
+        //let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let a = 0b0000_1111_1111_1111;
+        let b = 0b0000_0000_0000_0001;
+        let result = check_add_half_carry_u16_high_byte(a, b);
+        assert!(result == true);
+    }
+
+    #[test]
+    fn test_halfcarry_u16_false() {
+        //let mut ctx = setup();
+        //let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        let a = 0b0000_0011_1111_1111;
+        let b = 0b0001_0000_0000_0001;
+        let result = check_add_half_carry_u16_high_byte(a, b);
+        assert!(result == false);
+    }
+
+    #[test]
+    fn test_add_to_hl_u16() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        cpu.write_hl(0b0000_0011_1111_1111);
+        let result = perform_ADD_to_HL_16(&mut cpu, 0b0001_0000_0000_0001);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == false);
+        assert!(cpu.f.c() == false);
+        assert!(result == 0b0001_0100_0000_0000);
+        
+    }
+
+    #[test]
+    fn test_add_to_hl_u16_fullcarry() {
+        let mut ctx = setup();
+        let mut cpu = CPU::new(&mut ctx.bus, &ctx.opcode_file);
+        cpu.write_hl(0b1111_1111_1111_1111);
+        let result = perform_ADD_to_HL_16(&mut cpu, 0b0000_0000_0000_0001);
+        assert!(cpu.f.n() == false);
+        assert!(cpu.f.h() == true);
+        assert!(cpu.f.c() == true);
+        assert!(result == 0b0000_0000_0000_0000);
+        
     }
 
 
