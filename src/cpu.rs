@@ -21,6 +21,14 @@ impl R8 {
 #[derive(Debug, Clone, Copy)]
 pub struct R16(u8);
 
+#[derive(Debug, Clone, Copy)]
+pub struct Cond(u8);
+impl Cond {
+    pub fn from_mask(val: u8, mask: u8) -> Self {
+        return Cond((val & mask) >> mask.trailing_zeros());
+    }
+}
+
 #[bitfield(u8)]
 pub struct Freg {
     #[bits(4)]
@@ -76,6 +84,7 @@ pub enum MicroOp {
     WriteSPByteToBufferAsAddr(u8),
 
     JumpAtBuffered8bitOffset,
+    EvaluateConditionAndJRe8(Cond),
 
     TickClock,
     IncrPC,
@@ -517,10 +526,22 @@ impl<'a> CPU<'a> {
                     MicroOp::TickClock, // jump means no need to change PC
                     ];
             }
-
-            else {
-                debug!("Opcode {:#04X} not managed yet", instr);
+            else if instr & 0b1110_0111 == 0x20 {
+                trace!("JR cond, imm8");
+                let condition = Cond::from_mask(instr, 0b0001_1000);
+                return vec![
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    // this micro-op will add more to the queue depending on condition evaluation
+                    MicroOp::EvaluateConditionAndJRe8(condition),
+                ];
+            }
+            else if instr == 0b0001_0000 {
+                trace!("STOP");
                 todo!();
+            }
+            else {
+                panic!("An opcode was not managed, should not happen here");
             }
         }
         else if instr & 0b1100_0000 == 0x40 { // block 1
@@ -850,6 +871,27 @@ impl<'a> CPU<'a> {
                 trace!("jump offset {:#04X} {:#010b} {}", offset, offset, offset);
                 self.pc = self.pc.checked_add_signed(offset).unwrap();
             },
+            MicroOp::EvaluateConditionAndJRe8(cond) => {
+                // evaluate
+                // if true
+                //      tickclock
+                //      make jump
+                //      clearbuffer
+                //      itik
+                // if false
+                //      clearbuffer
+                //      itik
+                trace!("Microop evaluate before jump with cond: {:?} f: {}", cond, self.f);
+                let result = self.evaluate_condition(cond);
+                trace!("Condition evaluation result: {}", result);
+                if result {
+                    self.micro_op_queue.push_back(MicroOp::TickClock);
+                    self.micro_op_queue.push_back(MicroOp::JumpAtBuffered8bitOffset);
+                }
+                self.micro_op_queue.push_back(MicroOp::ClearInternalBuffer);
+                self.micro_op_queue.push_back(MicroOp::Itik);
+                
+            },
             
             
         }
@@ -949,6 +991,24 @@ impl<'a> CPU<'a> {
         let byte2 = (val >> 8) as u8;
         self.instr_additional_bytes.push(byte1);
         self.instr_additional_bytes.push(byte2);
+    }
+
+    pub fn evaluate_condition(&mut self, cond: Cond) -> bool {
+        match cond {
+            Cond(0) => { // NZ
+                !self.f.z()
+            },
+            Cond(1) => { // Z
+                self.f.z()
+            },
+            Cond(2) => { // NC
+                !self.f.c()
+            },
+            Cond(3) => { // C
+                self.f.c()
+            },
+            _ => panic!("cond number too high")
+        }
     }
 
     pub fn read_r8_and_do_something(&mut self, reg: R8, func: fn(&mut CPU, u8)) -> Vec<MicroOp> {

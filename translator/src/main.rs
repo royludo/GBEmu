@@ -11,6 +11,7 @@ enum Token {
     Imm16(u16),
     Addr16(u16),
     E8(u8),
+    Cond(String)
 }
 
 fn main() {
@@ -84,7 +85,11 @@ fn main() {
                 }
                 else {
                     println!(">> is reg: {}", arg.to_uppercase());
-                    tokens.push(Token::Reg(arg.to_uppercase()));
+                    match arg.to_uppercase().as_str() {
+                        "Z" | "NZ" | "C" | "NC" => tokens.push(Token::Cond(arg.to_uppercase())),
+                        x => tokens.push(Token::Reg(x.to_owned()))
+                    }
+                    
                 }
             }
         }
@@ -104,6 +109,10 @@ fn main() {
                 },
                 Token::Reg(reg_label) => {
                     code_line.push_str(&reg_label);
+                    code_line.push_str(", ");
+                },
+                Token::Cond(c) => {
+                    code_line.push_str(&c);
                     code_line.push_str(", ");
                 },
                 Token::Imm8(val) => {
