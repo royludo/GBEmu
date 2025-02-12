@@ -1,15 +1,16 @@
-use std::{io::{stdout, Write, stdin, Read}, time, thread};
+use std::{io::{stdin, stdout, Read, Write}, sync::mpsc::{Receiver, SyncSender}, thread, time};
 
 use log::debug;
 
-use crate::cpu::CPU;
+use crate::cpu::{CPUState, CPU};
 
 
 
 pub enum ClockMode {
     Step,
     Stop_at(u64),
-    Continuous(u64)
+    Continuous(u64),
+    MessagePassingStep,
 }
 
 pub struct Clock<'a> {
@@ -24,7 +25,7 @@ impl<'a> Clock<'a> {
         return Clock{tick_count: 0, mode, cpu: cpu};
     }
 
-    pub fn start(&mut self) {
+    pub fn start(&mut self, tx: Option<SyncSender<CPUState>>, rx: Option<Receiver<u8>>) {
         match self.mode {
             ClockMode::Step => {
                 loop {
@@ -42,6 +43,14 @@ impl<'a> Clock<'a> {
                 loop {
                     self.tick();
                     thread::sleep(time_interval)
+                }
+            },
+            ClockMode::MessagePassingStep => {
+                let tx = tx.unwrap();
+                let rx = rx.unwrap();
+                loop {
+                    self.tick_mpsc(&tx, &rx);
+                    //pause();
                 }
             },
         }
@@ -62,6 +71,17 @@ impl<'a> Clock<'a> {
         // update tick accordingly
         //self.tick_count += op_result.incr_cycle as u64;
         self.tick_count += 4;
+    }
+
+    pub fn tick_mpsc(&mut self, tx: &SyncSender<CPUState>, rx: &Receiver<u8>) {
+        debug!("Tick clock {}", self.tick_count);
+        let receive_signal= rx.recv().unwrap();
+        self.cpu.do_work();
+        let cpu_state = CPUState::from_cpu(&self.cpu);
+        tx.send(cpu_state);
+
+        debug!("End of tick clock {}", self.tick_count);
+        self.tick_count += 4;  
     }
 }
 

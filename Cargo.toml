@@ -1,10 +1,13 @@
 [workspace]
-members = [ "opcode_parser", "translator"]
+members = [ "gui", "opcode_parser", "translator"]
 
 [workspace.dependencies]
 serde = {version = "1.0.217", features = ["derive"]}
 serde_json = "1.0.138"
 opcode_parser = { path = "./opcode_parser" }
+
+log = "0.4.25"
+simplelog = "0.12.2"
 
 [package]
 name = "GBEmu"
@@ -17,5 +20,6 @@ serde.workspace = true
 serde_json.workspace = true
 opcode_parser.workspace = true
 
-log = "0.4.25"
-simplelog = "0.12.2"
+log.workspace = true
+simplelog.workspace = true
+

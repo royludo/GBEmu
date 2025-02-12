@@ -1,0 +1,13 @@
+[package]
+name = "gui"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+egui = "0.31.0"
+eframe = "0.31.0"
+
+log.workspace = true
+simplelog.workspace = true
+GBEmu = {path = "../../GBEmu", version = "0.1.0"}
+opcode_parser.workspace = true

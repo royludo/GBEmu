@@ -121,6 +121,38 @@ impl Default for OpResult {
     }
 }
 
+#[derive(Default)]
+pub struct CPUState {
+    pub a: u8,
+    pub f: Freg,
+    pub b: u8,
+    pub c: u8,
+    pub d: u8,
+    pub e: u8,
+    pub h: u8,
+    pub l: u8,
+
+    pub sp: u16,
+    pub pc: u16,
+}
+impl CPUState {
+    pub fn from_cpu(cpu: &CPU) -> Self {
+        return CPUState { 
+            a: cpu.a, 
+            f: cpu.f,
+            b: cpu.b,
+            c: cpu.c,
+            d: cpu.d,
+            e: cpu.e,
+            h: cpu.h,
+            l: cpu.l,
+        
+            sp: cpu.sp,
+            pc: cpu.pc,
+        };
+    }
+}
+
 
 #[derive(Debug)]
 pub struct CPU<'a> {
@@ -341,7 +373,7 @@ impl<'a> CPU<'a> {
 
         if instr == 0x00 {
             trace!("NOP");
-            return vec![MicroOp::TickClock];
+            return vec![MicroOp::Itik];
         }
         else if instr & 0b1100_0000 == 0x00 { // block 0
 

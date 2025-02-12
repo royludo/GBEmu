@@ -1,17 +1,12 @@
-use std::{fs::File, io::Read, path::Path};
+use std::{fs::File, io::Read, path::Path, sync::mpsc};
 
-use cpu::Freg;
+use cpu::{CPUState, Freg};
 use log::{trace, Level, LevelFilter};
 use opcode_parser::parse_opcode_file;
 use simplelog::{Color, ColorChoice, Config, ConfigBuilder, TermLogger, TerminalMode};
 
-use crate::{bus::Bus, cartridge::Cart, clock::Clock, cpu::CPU};
+use GBEmu::{bus::Bus, cartridge::Cart, clock::{self, Clock}, cpu::{self, CPU}};
 
-mod cartridge;
-mod bus;
-mod clock;
-mod cpu;
-mod cpu_arithmetic;
 
 fn main() {
     println!("Hello, world!");
@@ -56,7 +51,7 @@ fn main() {
     cpu.c = 0x01;
     cpu.write_hl(0x109);
     let mut clock = Clock::new(clock::ClockMode::Step, &mut cpu);
-    clock.start();
+    clock.start(None, None);
 }
 
 
