@@ -1,6 +1,6 @@
 use std::{io::{stdin, stdout, Read, Write}, sync::mpsc::{Receiver, SyncSender}, thread, time};
 
-use log::debug;
+use log::{debug, trace};
 
 use crate::cpu::{CPUState, CPU};
 
@@ -74,13 +74,14 @@ impl<'a> Clock<'a> {
     }
 
     pub fn tick_mpsc(&mut self, tx: &SyncSender<CPUState>, rx: &Receiver<u8>) {
-        debug!("Tick clock {}", self.tick_count);
         let receive_signal= rx.recv().unwrap();
+        debug!("Tick clock {}", self.tick_count);
         self.cpu.do_work();
         let cpu_state = CPUState::from_cpu(&self.cpu);
         tx.send(cpu_state);
 
         debug!("End of tick clock {}", self.tick_count);
+        trace!("=========================================================");
         self.tick_count += 4;  
     }
 }

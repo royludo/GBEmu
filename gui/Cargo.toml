@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 egui = "0.31.0"
 eframe = "0.31.0"
+egui_file = "0.22"
 
 log.workspace = true
 simplelog.workspace = true

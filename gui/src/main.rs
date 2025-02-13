@@ -1,29 +1,49 @@
-use std::{sync::mpsc::{self, Receiver, SyncSender}, thread};
+use std::{collections::VecDeque, f32, io::LineWriter, sync::mpsc::{self, Receiver, SyncSender}, thread};
 
 use eframe::egui;
-use egui::{Layout, Pos2, Rect};
+use egui::{FontId, Key, Layout, Pos2, Rect, Vec2};
+use egui_file::FileDialog;
+use log_console::MessageSenderLog;
 use opcode_parser::parse_opcode_file;
 use log::{info, trace, Level, LevelFilter};
-use simplelog::{Color, ColorChoice, Config, ConfigBuilder, TermLogger, TerminalMode};
+use simplelog::{Color, ColorChoice, CombinedLogger, Config, ConfigBuilder, TermLogger, TerminalMode, WriteLogger};
 use GBEmu::{bus::Bus, cartridge::Cart, clock::{self, Clock}, cpu::{CPUState, CPU}};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 
-//use crate::{Bus, Cart, Clock, CPU};
+mod log_console;
 
 
 fn main() {
 
     println!("Hello, world!");
+    let (logconsole, log_receiver) = MessageSenderLog::new_linewriter_wrapped();
     let config = ConfigBuilder::new()
         .set_level_color(Level::Trace, Some(Color::Black))
         .add_filter_ignore_str("eframe")
         .add_filter_ignore_str("egui")
         .build();
-    TermLogger::init(
+    CombinedLogger::init(vec![
+        TermLogger::new(
+            LevelFilter::Trace,
+            config.clone(),
+            TerminalMode::Stdout,
+            ColorChoice::Auto,
+        ),
+        WriteLogger::new(
+            LevelFilter::Trace,
+            config,
+            logconsole)
+        
+    ]).unwrap();
+    /*TermLogger::init(
         LevelFilter::Trace,
         config,
         TerminalMode::Stdout,
         ColorChoice::Auto,
-    ).unwrap();
+    ).unwrap();*/
 
     
 
@@ -67,10 +87,17 @@ fn main() {
 
 
 
-    let native_options = eframe::NativeOptions::default();
+    let mut native_options = eframe::NativeOptions::default();
+    native_options.viewport = native_options.viewport.with_inner_size(Vec2::from([1200., 600.]));
+    //native_options.viewport;
     let _ = eframe::run_native(
         "My egui App", 
-        native_options, Box::new(|cc| Ok(Box::new(MyEguiApp::new(cc, sender_clocksignal, rx_cpustate)))));
+        native_options, Box::new(|cc| Ok(Box::new(MyEguiApp::new(
+            cc, 
+            sender_clocksignal, 
+            rx_cpustate,
+            log_receiver,
+        )))));
 }
 
 struct MyEguiApp {
@@ -79,25 +106,120 @@ struct MyEguiApp {
 
     cpu_state: CPUState,
 
+    rom_file_path: String,
+    rom_file_dialog: Option<FileDialog>,
+    custom_code_file_path: String,
+    custom_code_file_dialog: Option<FileDialog>,
+
+    log_receiver: Receiver<String>,
+    log_line_buffer: Vec<String>,
+
 }
 
 impl MyEguiApp {
-    fn new(cc: &eframe::CreationContext<'_>, sender_clocksignal: SyncSender<u8>, rx_cpustate: Receiver<CPUState>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, sender_clocksignal: SyncSender<u8>, rx_cpustate: Receiver<CPUState>, log_receiver: Receiver<String>) -> Self {
         // Customize egui here with cc.egui_ctx.set_fonts and cc.egui_ctx.set_visuals.
         // Restore app state using cc.storage (requires the "persistence" feature).
         // Use the cc.gl (a glow::Context) to create graphics shaders and buffers that you can use
         // for e.g. egui::PaintCallback.
-        Self{sender_clocksignal, rx_cpustate, cpu_state: CPUState::default() }
+        Self{sender_clocksignal, rx_cpustate, cpu_state: CPUState::default(),
+            rom_file_path: "test1".to_owned(),
+            rom_file_dialog: None,
+            custom_code_file_path: "test2".to_owned(),
+            custom_code_file_dialog: None,
+            log_receiver: log_receiver,
+            log_line_buffer: vec![],
+         }
     }
 }
 
 impl eframe::App for MyEguiApp {
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+
+        // update log console buffer
+        while let Ok(line) = self.log_receiver.try_recv() {
+            self.log_line_buffer.push(line);
+        }
+        
+
+        egui::TopBottomPanel::top("top_panel").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+
+                if (ui.button("Open")).clicked() {
+                    // Show only files with the extension "txt".
+                    let filter = Box::new({
+                        let ext = Some(OsStr::new("gb"));
+                        move |path: &Path| -> bool { path.extension() == ext }
+                    });
+                    let mut dialog = FileDialog::open_file(Some(PathBuf::from(r"C:\Jeux\emulation\GB")))
+                        .show_files_filter(filter);
+                    dialog.open();
+                    self.rom_file_dialog = Some(dialog);
+                }
+            
+                // is file popup open, file choosing process ongoing ?
+                if let Some(dialog) = &mut self.rom_file_dialog {
+                    if dialog.show(ctx).selected() {
+                        if let Some(file) = dialog.path() {
+                            self.rom_file_path = file.to_path_buf()
+                                .into_os_string()
+                                .into_string()
+                                .expect("File path should be returned by dialog");
+                        }
+                    }
+                }
+
+                let response = ui.add(egui::TextEdit::singleline(&mut self.rom_file_path));
+
+                if (ui.button("Load ROM")).clicked() {
+
+                }
+
+
+
+
+                if (ui.button("Open")).clicked() {
+                    // Show only files with the extension "txt".
+                    let filter = Box::new({
+                        let ext = Some(OsStr::new("txt"));
+                        move |path: &Path| -> bool { path.extension() == ext }
+                    });
+                    let mut dialog = FileDialog::open_file(Some(PathBuf::from(r"C:\Programmation\Rust\GBEmu")))
+                        .show_files_filter(filter);
+                    dialog.open();
+                    self.custom_code_file_dialog = Some(dialog);
+                }
+            
+                // is file popup open, file choosing process ongoing ?
+                if let Some(dialog) = &mut self.custom_code_file_dialog {
+                    if dialog.show(ctx).selected() {
+                        if let Some(file) = dialog.path() {
+                            self.custom_code_file_path = file.to_path_buf()
+                                .into_os_string()
+                                .into_string()
+                                .expect("File path should be returned by dialog");
+                        }
+                    }
+                }
+
+                let response = ui.add(egui::TextEdit::singleline(&mut self.custom_code_file_path));
+
+                if (ui.button("Load code")).clicked() {
+
+                }
+
+
+            });
+        });
+
+
+
         egui::SidePanel::right("right_control_panel").show(ctx, |ui| {
             ui.vertical(|ui| {
 
-                if ui.add(egui::Button::new("Tick clock")).clicked() {
+                if ui.add(egui::Button::new("Tick clock [T]")).clicked() 
+                    ||  ctx.input(|i| i.key_pressed(Key::T)) {
                     self.sender_clocksignal.send(1).unwrap();
                     self.cpu_state = self.rx_cpustate.recv().unwrap();
                 }
@@ -133,7 +255,26 @@ impl eframe::App for MyEguiApp {
                 });
             });
 
-         });
+        });
+
+        egui::TopBottomPanel::bottom("bottom_panel")
+            .min_height(300.)
+            .show(ctx, |ui| {
+            ui.label("Bottom Panel");
+            egui::ScrollArea::both().stick_to_bottom(true).hscroll(true).min_scrolled_width(1500.).show(ui, |ui| {
+                //ui.add_sized([200., 300.],
+                ui.add(
+                    egui::TextEdit::multiline(
+                    &mut self.log_line_buffer/*.as_slice()[10.max(self.log_line_buffer.len())-10..]*/.join(""))
+                    //.clip_text(false)
+                    //.min_size([1000., 1000.].into())
+                    .desired_width(1000.0)
+                    .font(FontId::monospace(15.))
+                    /*.desired_rows(15)*/);
+            });
+        });
+
+
 
         egui::CentralPanel::default().show(ctx, |ui| {
 
