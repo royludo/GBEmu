@@ -103,10 +103,15 @@ pub enum MicroOpR8Write {
     WriteToHL
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum CurrentInstruction {
     Unprefixed(u8),
     CBPrefixed(u8)
+}
+impl Default for CurrentInstruction {
+    fn default() -> Self {
+        Self::Unprefixed(0)
+    }
 }
 
 #[derive(Debug)]
@@ -134,6 +139,14 @@ pub struct CPUState {
 
     pub sp: u16,
     pub pc: u16,
+
+    pub buffer: Vec<u8>,
+    pub current_instr: CurrentInstruction,
+
+    // full table, current pc index, start row addr
+    // TODO refactor into struct
+    pub pc_surrounding_mem: (Vec<u8>, u16, u16),
+    //pub sp_surrounding_mem: (Vec<u8>, u16, u16),
 }
 impl CPUState {
     pub fn from_cpu(cpu: &CPU) -> Self {
@@ -149,7 +162,31 @@ impl CPUState {
         
             sp: cpu.sp,
             pc: cpu.pc,
+
+            buffer: cpu.instr_additional_bytes.clone(),
+            current_instr: cpu.current_instr.clone(),
+
+            pc_surrounding_mem: Self::mem_range_from_ptr(cpu, cpu.pc, 2),
+            //sp_surrounding_mem: Self::mem_range_from_ptr(cpu, cpu.sp, 2),
+        
         };
+    }
+
+    // TODO manage start and end of memory
+    fn mem_range_from_ptr(cpu: &CPU, addr: u16, surrounding_rows: u8) -> (Vec<u8>, u16, u16) {
+        let ptr_row = addr / 16;
+        let ptr_col = addr % 16;
+        
+        let range_min_addr = ptr_row * 16 - (16 * surrounding_rows as u16);
+        let range_max_addr = ptr_row * 16 + (16 * (surrounding_rows as u16 + 1));
+
+        debug!("{} {}  -- {:#06X} {:#06X}", ptr_row, ptr_col, range_min_addr, range_max_addr);
+
+        return (
+            cpu.bus.memory[range_min_addr as usize..range_max_addr as usize].to_vec(),
+            surrounding_rows as u16 * 16 + ptr_col,
+            (ptr_row - surrounding_rows as u16) * 16
+            );
     }
 }
 

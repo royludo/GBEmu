@@ -1,7 +1,7 @@
 use std::{collections::VecDeque, f32, io::LineWriter, sync::mpsc::{self, Receiver, SyncSender}, thread};
 
 use eframe::egui;
-use egui::{FontId, Key, Layout, Pos2, Rect, Vec2};
+use egui::{vec2, Color32, FontDefinitions, FontFamily, FontId, Key, Label, Layout, Margin, Pos2, Rect, RichText, Stroke, Vec2, WidgetText};
 use egui_file::FileDialog;
 use log_console::MessageSenderLog;
 use opcode_parser::parse_opcode_file;
@@ -215,7 +215,7 @@ impl eframe::App for MyEguiApp {
 
 
 
-        egui::SidePanel::right("right_control_panel").show(ctx, |ui| {
+        egui::SidePanel::right("right_control_panel").min_width(300.).show(ctx, |ui| {
             ui.vertical(|ui| {
 
                 if ui.add(egui::Button::new("Tick clock [T]")).clicked() 
@@ -224,35 +224,110 @@ impl eframe::App for MyEguiApp {
                     self.cpu_state = self.rx_cpustate.recv().unwrap();
                 }
 
-                egui::Grid::new("register_grid").show(ui, |ui| {
+                egui::Grid::new("register_grid").min_col_width(70.).show(ui, |ui| {
+                    ui.style_mut().override_font_id = Some(FontId { size: 15. , family: FontFamily::Monospace });
+                    
                     ui.label("A");
-                    ui.label(format!("{:#04X}", self.cpu_state.a));
+                    ui.label(RichText::new(format!("{:#04X}", self.cpu_state.a)).monospace());
                     ui.label("F");
-                    ui.label(format!("{}", self.cpu_state.f));
+                    ui.vertical_centered(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Z");
+                            ui.label("N");
+                            ui.label("H");
+                            ui.label("C");
+                        });
+                        ui.horizontal(|ui| {
+                            fn _render_bool(b: bool) ->  impl Into<WidgetText> {
+                                if b {
+                                    RichText::new("1").background_color(Color32::GRAY).color(Color32::BLACK)
+                                } else {
+                                    RichText::new("0")
+                                }
+                            }
+                            ui.label(_render_bool(self.cpu_state.f.z()));
+                            ui.label(_render_bool(self.cpu_state.f.n()));
+                            ui.label(_render_bool(self.cpu_state.f.h()));
+                            ui.label(_render_bool(self.cpu_state.f.c()));
+                        });
+
+                        ui.style_mut().override_font_id = Some(FontId { size: 12. , family: FontFamily::Monospace });
+                        ui.label(RichText::new(format!("{}", self.cpu_state.f)).monospace());
+                    });
+                    
                     ui.end_row();
                     ui.label("B");
-                    ui.label(format!("{:#04X}", self.cpu_state.b));
+                    ui.label(RichText::new(format!("{:#04X}", self.cpu_state.b)).monospace());
                     ui.label("C");
-                    ui.label(format!("{:#04X}", self.cpu_state.c));
+                    ui.label(RichText::new(format!("{:#04X}", self.cpu_state.c)).monospace());
                     ui.end_row();
                     ui.label("D");
-                    ui.label(format!("{:#04X}", self.cpu_state.d));
+                    ui.label(RichText::new(format!("{:#04X}", self.cpu_state.d)).monospace());
                     ui.label("E");
-                    ui.label(format!("{:#04X}", self.cpu_state.e));
+                    ui.label(RichText::new(format!("{:#04X}", self.cpu_state.e)).monospace());
                     ui.end_row();
                     ui.label("H");
-                    ui.label(format!("{:#04X}", self.cpu_state.h));
+                    ui.label(RichText::new(format!("{:#04X}", self.cpu_state.h)).monospace());
                     ui.label("L");
-                    ui.label(format!("{:#04X}", self.cpu_state.l));
+                    ui.label(RichText::new(format!("{:#04X}", self.cpu_state.l)).monospace());
                     ui.end_row();
                     ui.label("SP");
-                    ui.label(format!("{:#06X}", self.cpu_state.sp));
-                    ui.end_row();
+                    ui.label(RichText::new(format!("{:#06X}", self.cpu_state.sp)).monospace());
                     ui.label("PC");
-                    ui.label(format!("{:#06X}", self.cpu_state.pc));
+                    ui.label(RichText::new(format!("{:#06X}", self.cpu_state.pc)).monospace());
+                    ui.end_row();
+
+                    //ui.style_mut().override_font_id = Some(FontId { size: 12. , family: FontFamily::Monospace });
+
+                    ui.label("Intern.\nbuf.");
+                    ui.label(RichText::new(format!("{:?}", self.cpu_state.buffer)).monospace());
+
+                    ui.label("Current\ninstr");
+                    ui.label(RichText::new(match self.cpu_state.current_instr {
+                        GBEmu::cpu::CurrentInstruction::Unprefixed(v) => format!("{:#04X}", v),
+                        GBEmu::cpu::CurrentInstruction::CBPrefixed(v) => format!("CB-{:#04X}", v),
+                    }));
                     ui.end_row();
                 
                 });
+
+
+                // memory
+                ui.add_space(5.);
+                ui.label("PC addr area");
+                ui.style_mut().spacing.interact_size = Vec2::new(1., 1.);
+                // TODO refactor into reusable component
+                egui::Frame::new().stroke(Stroke::new(1., Color32::DARK_GRAY)).inner_margin(Margin::same(5)).show(ui, |ui| {
+                    egui::Grid::new("pc_mem_grid").spacing(Vec2::new(3.,5.)).show(ui, |ui| {
+                        
+                        ui.style_mut().override_font_id = Some(FontId { size: 10. , family: FontFamily::Monospace });
+                        
+                        let (pc_mem, pc_i, start_row_addr) = &self.cpu_state.pc_surrounding_mem;
+                        for (i, val) in pc_mem.iter().enumerate() {
+                            if i % 16 == 0 {
+                                ui.label(RichText::new(format!("{:#06X}| ", *start_row_addr as usize + (i/16) * 16)).monospace());
+                            }
+                            // middle separation
+                            let space_added = if (i % 16) == 7 {
+                                " "
+                            } else {
+                                ""
+                            };
+
+                            ui.label( if i == *pc_i as usize {
+                                RichText::new(format!("{:02X}{}", val, space_added)).monospace()
+                                    .background_color(Color32::GRAY).color(Color32::BLACK)
+                            } else {
+                                RichText::new(format!("{:02X}{}", val, space_added)).monospace()
+                            });
+                            if i % 16 == 15 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                });
+
+
             });
 
         });
