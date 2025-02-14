@@ -7,7 +7,7 @@ use log_console::MessageSenderLog;
 use opcode_parser::parse_opcode_file;
 use log::{info, trace, Level, LevelFilter};
 use simplelog::{Color, ColorChoice, CombinedLogger, Config, ConfigBuilder, TermLogger, TerminalMode, WriteLogger};
-use GBEmu::{bus::Bus, cartridge::Cart, clock::{self, Clock}, cpu::{CPUState, CPU}};
+use GBEmu::{bus::Bus, cartridge::Cart, clock::{self, Clock}, cpu::{CPUState, MemChunk, CPU}};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -302,7 +302,10 @@ impl eframe::App for MyEguiApp {
                         
                         ui.style_mut().override_font_id = Some(FontId { size: 10. , family: FontFamily::Monospace });
                         
-                        let (pc_mem, pc_i, start_row_addr) = &self.cpu_state.pc_surrounding_mem;
+                        let MemChunk{
+                            bytes: pc_mem, 
+                            current_addr_index: pc_i, 
+                            chunk_start: start_row_addr } = &self.cpu_state.pc_surrounding_mem;
                         for (i, val) in pc_mem.iter().enumerate() {
                             if i % 16 == 0 {
                                 ui.label(RichText::new(format!("{:#06X}| ", *start_row_addr as usize + (i/16) * 16)).monospace());

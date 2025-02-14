@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, fmt::Display};
+use std::{collections::VecDeque, fmt::Display, u16};
 
 use bitfield_struct::bitfield;
 use log::{debug, trace};
@@ -143,10 +143,8 @@ pub struct CPUState {
     pub buffer: Vec<u8>,
     pub current_instr: CurrentInstruction,
 
-    // full table, current pc index, start row addr
-    // TODO refactor into struct
-    pub pc_surrounding_mem: (Vec<u8>, u16, u16),
-    //pub sp_surrounding_mem: (Vec<u8>, u16, u16),
+    pub pc_surrounding_mem: MemChunk,
+    pub sp_surrounding_mem: MemChunk,
 }
 impl CPUState {
     pub fn from_cpu(cpu: &CPU) -> Self {
@@ -167,26 +165,44 @@ impl CPUState {
             current_instr: cpu.current_instr.clone(),
 
             pc_surrounding_mem: Self::mem_range_from_ptr(cpu, cpu.pc, 2),
-            //sp_surrounding_mem: Self::mem_range_from_ptr(cpu, cpu.sp, 2),
+            sp_surrounding_mem: Self::mem_range_from_ptr(cpu, cpu.sp, 2),
         
         };
     }
 
-    // TODO manage start and end of memory
-    fn mem_range_from_ptr(cpu: &CPU, addr: u16, surrounding_rows: u8) -> (Vec<u8>, u16, u16) {
+    fn mem_range_from_ptr(cpu: &CPU, addr: u16, surrounding_rows: u8) -> MemChunk {
         let ptr_row = addr / 16;
         let ptr_col = addr % 16;
         
-        let range_min_addr = ptr_row * 16 - (16 * surrounding_rows as u16);
-        let range_max_addr = ptr_row * 16 + (16 * (surrounding_rows as u16 + 1));
+        let (range_min_addr, addr_index, start_addr) = if ptr_row < surrounding_rows as u16 {
+            let restricted_range = ptr_row;
+            (
+                ptr_row * 16 - (16 * restricted_range), 
+                restricted_range * 16 + ptr_col, 
+                (ptr_row - restricted_range) * 16
+            )
+        } else {
+            (
+                ptr_row * 16 - (16 * surrounding_rows as u16), 
+                surrounding_rows as u16 * 16 + ptr_col,
+                (ptr_row - surrounding_rows as u16) * 16
+            )
+        };
+        
+        let (_, is_overflow) = (ptr_row * 16).overflowing_add(surrounding_rows as u16 * 16);
+        let range_max_addr = if is_overflow {
+            u16::MAX
+        } else {
+            ptr_row * 16 + (16 * (surrounding_rows as u16 + 1)) - 1
+        };
+        
+        //debug!("{} {}  -- {:#06X} {:#06X}", ptr_row, ptr_col, range_min_addr, range_max_addr);
 
-        debug!("{} {}  -- {:#06X} {:#06X}", ptr_row, ptr_col, range_min_addr, range_max_addr);
-
-        return (
-            cpu.bus.memory[range_min_addr as usize..range_max_addr as usize].to_vec(),
-            surrounding_rows as u16 * 16 + ptr_col,
-            (ptr_row - surrounding_rows as u16) * 16
-            );
+        return MemChunk {
+            bytes: cpu.bus.memory[range_min_addr as usize..=range_max_addr as usize].to_vec(),
+            current_addr_index: addr_index,
+            chunk_start: start_addr,
+        };
     }
 }
 
@@ -1156,6 +1172,17 @@ impl<'a> CPU<'a> {
 }
 
 
+
+
+// full table, current pc index, start row addr
+    // TODO refactor into struct
+    //pub pc_surrounding_mem: (Vec<u8>, u16, u16),
+#[derive(Debug, Default)]
+    pub struct MemChunk {
+    pub bytes: Vec<u8>,
+    pub current_addr_index: u16,
+    pub chunk_start: u16
+}
 
 
 #[cfg(test)]
