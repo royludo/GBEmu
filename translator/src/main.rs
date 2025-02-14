@@ -120,7 +120,12 @@ fn main() {
                     n8_vals.push(val);
                 },
                 Token::Imm16(val) => {
-                    code_line.push_str("n16, ");
+                    if code_line.starts_with("JP") { // special case for JP imm16 direct jump
+                        code_line.push_str("a16, ");
+                    }
+                    else {
+                        code_line.push_str("n16, ");
+                    }
                     n16_vals.push(val);
                 },
                 Token::Addr16(val) => {

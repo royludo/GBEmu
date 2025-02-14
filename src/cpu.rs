@@ -51,6 +51,13 @@ impl Display for Freg {
     }
 }
 
+
+#[derive(Debug)]
+pub enum JumpType {
+    Relative8bit,
+    Direct16bit,
+}
+
 #[derive(Debug)]
 pub enum MicroOp {
     /*WriteLater(u16, u8),
@@ -84,7 +91,8 @@ pub enum MicroOp {
     WriteSPByteToBufferAsAddr(u8),
 
     JumpAtBuffered8bitOffset,
-    EvaluateConditionAndJRe8(Cond),
+    EvaluateConditionAndMakeJumpType(Cond, JumpType),
+    JumpAtBuffered16bitAddr,
 
     TickClock,
     IncrPC,
@@ -538,7 +546,7 @@ impl<'a> CPU<'a> {
                     MicroOp::Itik,
                     MicroOp::BufferCurrentByte,
                     // this micro-op will add more to the queue depending on condition evaluation
-                    MicroOp::EvaluateConditionAndJRe8(condition),
+                    MicroOp::EvaluateConditionAndMakeJumpType(condition, JumpType::Relative8bit),
                 ];
             }
             else if instr == 0b0001_0000 {
@@ -667,6 +675,38 @@ impl<'a> CPU<'a> {
                 trace!("CP imm8");
                 return vec![MicroOp::Itik, MicroOp::ReadNextByteAndDoSomething(perform_CP_to_A), MicroOp::Itik];
             }
+
+            else if (instr & 0b1110_0111) == 0xC2 {
+                trace!("JP cc, imm16");
+                let condition = Cond::from_mask(instr, 0b0001_1000);
+                return vec![
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    // this micro-op will add more to the queue depending on condition evaluation
+                    MicroOp::EvaluateConditionAndMakeJumpType(condition, JumpType::Direct16bit),
+                ];
+            }
+            else if instr == 0xC3 {
+                trace!("JP imm16");
+                return vec![
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::TickClock,
+                    MicroOp::JumpAtBuffered16bitAddr,
+                    MicroOp::ClearInternalBuffer,
+                    MicroOp::TickClock, // jump means no need to change PC
+                    ];
+            }
+            else if instr == 0xE9 {
+                trace!("JP HL");
+                self.pc = self.read_hl();
+                return vec![MicroOp::TickClock]; // jump means no need to change PC
+            }
+
             else {
                 debug!("Opcode {:#04X} not managed yet", instr);
                 todo!();
@@ -876,13 +916,13 @@ impl<'a> CPU<'a> {
                 trace!("jump offset {:#04X} {:#010b} {}", offset, offset, offset);
                 self.pc = self.pc.checked_add_signed(offset).unwrap();
             },
-            MicroOp::EvaluateConditionAndJRe8(cond) => {
+            MicroOp::EvaluateConditionAndMakeJumpType(cond, jump_type) => {
                 // evaluate
                 // if true
                 //      tickclock
                 //      make jump
                 //      clearbuffer
-                //      itik
+                //      tickclock // only tickclock, no pc+1 as jump was done
                 // if false
                 //      clearbuffer
                 //      itik
@@ -891,12 +931,28 @@ impl<'a> CPU<'a> {
                 trace!("Condition evaluation result: {}", result);
                 if result {
                     self.micro_op_queue.push_back(MicroOp::TickClock);
-                    self.micro_op_queue.push_back(MicroOp::JumpAtBuffered8bitOffset);
+                    match jump_type {
+                        JumpType::Relative8bit => self.micro_op_queue.push_back(MicroOp::JumpAtBuffered8bitOffset),
+                        JumpType::Direct16bit => self.micro_op_queue.push_back(MicroOp::JumpAtBuffered16bitAddr),
+                    }
+                    self.micro_op_queue.push_back(MicroOp::ClearInternalBuffer);
+                    self.micro_op_queue.push_back(MicroOp::TickClock);
                 }
-                self.micro_op_queue.push_back(MicroOp::ClearInternalBuffer);
-                self.micro_op_queue.push_back(MicroOp::Itik);
+                else {
+                    self.micro_op_queue.push_back(MicroOp::ClearInternalBuffer);
+                    self.micro_op_queue.push_back(MicroOp::Itik);
+                }
                 
             },
+            MicroOp::JumpAtBuffered16bitAddr => {
+                if self.instr_additional_bytes.len() != 2 {
+                    panic!("Length of cpu byte buffer is {} and not 2, undefined behavior", self.instr_additional_bytes.len());
+                }
+                let addr = ((self.instr_additional_bytes[1] as u16) << 8) + self.instr_additional_bytes[0] as u16;
+                trace!("jump to address {:#06X}", addr);
+                self.pc = addr;
+            },
+            
             
             
         }
