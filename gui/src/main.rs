@@ -1,7 +1,7 @@
 use std::{collections::VecDeque, f32, io::LineWriter, sync::mpsc::{self, Receiver, SyncSender}, thread};
 
 use eframe::egui;
-use egui::{vec2, Color32, FontDefinitions, FontFamily, FontId, Key, Label, Layout, Margin, Pos2, Rect, RichText, Stroke, Vec2, WidgetText};
+use egui::{vec2, Color32, FontDefinitions, FontFamily, FontId, Key, Label, Layout, Margin, Pos2, Rect, RichText, Stroke, Ui, Vec2, WidgetText};
 use egui_file::FileDialog;
 use log_console::MessageSenderLog;
 use opcode_parser::parse_opcode_file;
@@ -130,6 +130,43 @@ impl MyEguiApp {
             log_receiver: log_receiver,
             log_line_buffer: vec![],
          }
+    }
+
+    fn memchunk_widget(ui: &mut Ui, id_salt: impl std::hash::Hash, memchunk: &MemChunk) {
+        ui.style_mut().spacing.interact_size = Vec2::new(1., 1.);
+        // TODO refactor into reusable component
+        egui::Frame::new().stroke(Stroke::new(1., Color32::DARK_GRAY)).inner_margin(Margin::same(5)).show(ui, |ui| {
+            egui::Grid::new(id_salt).spacing(Vec2::new(3.,5.)).show(ui, |ui| {
+                
+                ui.style_mut().override_font_id = Some(FontId { size: 10. , family: FontFamily::Monospace });
+                
+                let MemChunk{
+                    bytes: pc_mem, 
+                    current_addr_index: pc_i, 
+                    chunk_start: start_row_addr } = memchunk;
+                for (i, val) in pc_mem.iter().enumerate() {
+                    if i % 16 == 0 {
+                        ui.label(RichText::new(format!("{:#06X}| ", *start_row_addr as usize + (i/16) * 16)).monospace());
+                    }
+                    // middle separation
+                    let space_added = if (i % 16) == 7 {
+                        " "
+                    } else {
+                        ""
+                    };
+
+                    ui.label( if i == *pc_i as usize {
+                        RichText::new(format!("{:02X}{}", val, space_added)).monospace()
+                            .background_color(Color32::GRAY).color(Color32::BLACK)
+                    } else {
+                        RichText::new(format!("{:02X}{}", val, space_added)).monospace()
+                    });
+                    if i % 16 == 15 {
+                        ui.end_row();
+                    }
+                }
+            });
+        });
     }
 }
 
@@ -280,7 +317,13 @@ impl eframe::App for MyEguiApp {
                     //ui.style_mut().override_font_id = Some(FontId { size: 12. , family: FontFamily::Monospace });
 
                     ui.label("Intern.\nbuf.");
-                    ui.label(RichText::new(format!("{:?}", self.cpu_state.buffer)).monospace());
+                    ui.label(RichText::new(format!("{}", 
+                        self.cpu_state.buffer.iter()
+                            .enumerate()
+                            .map(|(i, element)| format!("{}: {:#04X}", i, element) )
+                            .collect::<Vec<String>>()
+                            .join("\n"))
+                        ).monospace());
 
                     ui.label("Current\ninstr");
                     ui.label(RichText::new(match self.cpu_state.current_instr {
@@ -295,40 +338,10 @@ impl eframe::App for MyEguiApp {
                 // memory
                 ui.add_space(5.);
                 ui.label("PC addr area");
-                ui.style_mut().spacing.interact_size = Vec2::new(1., 1.);
-                // TODO refactor into reusable component
-                egui::Frame::new().stroke(Stroke::new(1., Color32::DARK_GRAY)).inner_margin(Margin::same(5)).show(ui, |ui| {
-                    egui::Grid::new("pc_mem_grid").spacing(Vec2::new(3.,5.)).show(ui, |ui| {
-                        
-                        ui.style_mut().override_font_id = Some(FontId { size: 10. , family: FontFamily::Monospace });
-                        
-                        let MemChunk{
-                            bytes: pc_mem, 
-                            current_addr_index: pc_i, 
-                            chunk_start: start_row_addr } = &self.cpu_state.pc_surrounding_mem;
-                        for (i, val) in pc_mem.iter().enumerate() {
-                            if i % 16 == 0 {
-                                ui.label(RichText::new(format!("{:#06X}| ", *start_row_addr as usize + (i/16) * 16)).monospace());
-                            }
-                            // middle separation
-                            let space_added = if (i % 16) == 7 {
-                                " "
-                            } else {
-                                ""
-                            };
-
-                            ui.label( if i == *pc_i as usize {
-                                RichText::new(format!("{:02X}{}", val, space_added)).monospace()
-                                    .background_color(Color32::GRAY).color(Color32::BLACK)
-                            } else {
-                                RichText::new(format!("{:02X}{}", val, space_added)).monospace()
-                            });
-                            if i % 16 == 15 {
-                                ui.end_row();
-                            }
-                        }
-                    });
-                });
+                Self::memchunk_widget(ui, "pc_mem_grid", &self.cpu_state.pc_surrounding_mem);  
+                ui.add_space(5.);  
+                ui.label("SP addr area");
+                Self::memchunk_widget(ui, "sp_mem_grid", &self.cpu_state.sp_surrounding_mem);            
 
 
             });
