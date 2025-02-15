@@ -94,6 +94,13 @@ pub enum MicroOp {
     EvaluateConditionAndMakeJumpType(Cond, JumpType),
     JumpAtBuffered16bitAddr,
 
+    DecSP,
+    IncSP,
+    CopyR8toSPAddr(R8),
+    CopySPAddrToR8(R8),
+    CopyRegFtoSPAddr,
+    CopySPAddrToRegF,
+
     TickClock,
     IncrPC,
     Itik, // = IncrPC and then TickClock
@@ -707,6 +714,76 @@ impl<'a> CPU<'a> {
                 return vec![MicroOp::TickClock]; // jump means no need to change PC
             }
 
+            else if (instr & 0b1100_1111) == 0xC1 {
+                trace!("POP r16stk");
+                let reg = (instr & 0b0011_0000) >> 4;
+
+                 if reg == 3 { // AF special case
+                    return vec![
+                        MicroOp::TickClock,
+                        MicroOp::CopySPAddrToRegF,
+                        MicroOp::IncSP,
+                        MicroOp::TickClock,
+                        MicroOp::CopySPAddrToR8(R8(7)),
+                        MicroOp::IncSP,
+                        MicroOp::Itik
+                    ];
+                }
+                else {
+                    let (reg_hi, reg_lo) = match reg {
+                        0 => (R8(0), R8(1)),
+                        1 => (R8(2), R8(3)),
+                        2 => (R8(4), R8(5)),
+                        _ => panic!("reg number too high")
+                    };
+                    return vec![
+                        MicroOp::TickClock,
+                        MicroOp::CopySPAddrToR8(reg_lo),
+                        MicroOp::IncSP,
+                        MicroOp::TickClock,
+                        MicroOp::CopySPAddrToR8(reg_hi),
+                        MicroOp::IncSP,
+                        MicroOp::Itik,
+                    ];
+                }
+            }
+            else if (instr & 0b1100_1111) == 0xC5 {
+                trace!("PUSH r16stk");
+                let reg = (instr & 0b0011_0000) >> 4;
+                
+                if reg == 3 { // AF special case
+                    return vec![
+                        MicroOp::TickClock,
+                        MicroOp::DecSP,
+                        MicroOp::TickClock,
+                        MicroOp::CopyR8toSPAddr(R8(7)),
+                        MicroOp::DecSP,
+                        MicroOp::TickClock,
+                        MicroOp::CopyRegFtoSPAddr,
+                        MicroOp::Itik
+                    ];
+                }
+                else {
+                    let (reg_hi, reg_lo) = match reg {
+                        0 => (R8(0), R8(1)),
+                        1 => (R8(2), R8(3)),
+                        2 => (R8(4), R8(5)),
+                        _ => panic!("reg number too high")
+                    };
+                    return vec![
+                        MicroOp::TickClock,
+                        MicroOp::DecSP,
+                        MicroOp::TickClock,
+                        MicroOp::CopyR8toSPAddr(reg_hi),
+                        MicroOp::DecSP,
+                        MicroOp::TickClock,
+                        MicroOp::CopyR8toSPAddr(reg_lo),
+                        MicroOp::Itik
+                    ];
+                }
+            }
+
+
             else {
                 debug!("Opcode {:#04X} not managed yet", instr);
                 todo!();
@@ -952,9 +1029,35 @@ impl<'a> CPU<'a> {
                 trace!("jump to address {:#06X}", addr);
                 self.pc = addr;
             },
-            
-            
-            
+            MicroOp::DecSP => {
+                self.sp = self.sp.wrapping_sub(1);
+            },
+            MicroOp::IncSP => {
+                self.sp = self.sp.wrapping_add(1);
+            },
+            MicroOp::CopyR8toSPAddr(r8) => {
+                let val = match self.read_from_r8(r8) {
+                    MicroOpR8Read::InstantRead(val) => val,
+                    MicroOpR8Read::ReadFromHL => panic!("should not be reading from HL here"),
+                };
+                self.bus.mem_write(self.sp, val);
+            },
+            MicroOp::CopySPAddrToR8(r8) => {
+                let val = self.bus.mem_read(self.sp);
+                self.write_to_r8(r8, val);
+            },
+            MicroOp::CopyRegFtoSPAddr => {
+                let val = self.f.into_bits() & 0xF0;
+                self.bus.mem_write(self.sp, val);
+            },
+            MicroOp::CopySPAddrToRegF => {
+                let val = self.bus.mem_read(self.sp);
+                self.f.set_z(val & 0b1000_0000 == 0b1000_0000);
+                self.f.set_n(val & 0b0100_0000 == 0b0100_0000);
+                self.f.set_h(val & 0b0010_0000 == 0b0010_0000);
+                self.f.set_c(val & 0b0001_0000 == 0b0001_0000);
+            },
+              
         }
     }
 
