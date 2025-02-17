@@ -120,7 +120,7 @@ fn main() {
                     n8_vals.push(val);
                 },
                 Token::Imm16(val) => {
-                    if code_line.starts_with("JP") { // special case for JP imm16 direct jump
+                    if code_line.starts_with("JP") || code_line.starts_with("CALL") { // special case for JP imm16 and CALL imm16 direct jump
                         code_line.push_str("a16, ");
                     }
                     else {

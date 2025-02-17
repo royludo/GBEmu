@@ -101,6 +101,13 @@ pub enum MicroOp {
     CopyRegFtoSPAddr,
     CopySPAddrToRegF,
 
+    // u8 is 0 or 1, which 8-bit part of 16 bit to write, low or high
+    CopyCurrentPCAddrPartToSPAddr(u8),
+    EvaluateConditionAndMakeCall(Cond),
+    // u8 is 0 or 1, which 8-bit part of 16 bit to write, low or high
+    CopySPAddrToBuffer16BytePart,
+    EvaluateConditionAndMakeReturn(Cond),
+
     TickClock,
     IncrPC,
     Itik, // = IncrPC and then TickClock
@@ -682,7 +689,35 @@ impl<'a> CPU<'a> {
                 trace!("CP imm8");
                 return vec![MicroOp::Itik, MicroOp::ReadNextByteAndDoSomething(perform_CP_to_A), MicroOp::Itik];
             }
-
+            else if (instr & 0b1110_0111) == 0xC0 {
+                trace!("RET cc");
+                let condition = Cond::from_mask(instr, 0b0001_1000);
+                return vec![
+                    MicroOp::TickClock,
+                    // this micro-op will add more to the queue depending on condition evaluation
+                    MicroOp::EvaluateConditionAndMakeReturn(condition),
+                ];
+            }
+            else if instr == 0xC9 {
+                trace!("RET");
+                return vec![
+                    MicroOp::TickClock,
+                    MicroOp::CopySPAddrToBuffer16BytePart,
+                    MicroOp::IncSP,
+                    MicroOp::TickClock,
+                    MicroOp::CopySPAddrToBuffer16BytePart,
+                    MicroOp::IncSP,
+                    MicroOp::TickClock,
+                    MicroOp::JumpAtBuffered16bitAddr,
+                    MicroOp::ClearInternalBuffer,
+                    MicroOp::TickClock,
+                ];
+            }
+            else if instr == 0xD9 {
+                trace!("RETI");
+                debug!("Opcode {:#04X} not managed yet", instr);
+                todo!();
+            }
             else if (instr & 0b1110_0111) == 0xC2 {
                 trace!("JP cc, imm16");
                 let condition = Cond::from_mask(instr, 0b0001_1000);
@@ -712,6 +747,37 @@ impl<'a> CPU<'a> {
                 trace!("JP HL");
                 self.pc = self.read_hl();
                 return vec![MicroOp::TickClock]; // jump means no need to change PC
+            }
+
+            else if (instr & 0b1110_0111) == 0xC4 {
+                trace!("Call cond, imm16");
+                let condition = Cond::from_mask(instr, 0b0001_1000);
+                return vec![
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    // this micro-op will add more to the queue depending on condition evaluation
+                    MicroOp::EvaluateConditionAndMakeCall(condition)
+                    ];
+            }
+            else if instr == 0xCD {
+                trace!("Call imm16");
+                return vec![
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::Itik,
+                    MicroOp::DecSP,
+                    MicroOp::TickClock,
+                    MicroOp::CopyCurrentPCAddrPartToSPAddr(1),
+                    MicroOp::DecSP,
+                    MicroOp::TickClock,
+                    MicroOp::CopyCurrentPCAddrPartToSPAddr(0),
+                    MicroOp::JumpAtBuffered16bitAddr,
+                    MicroOp::ClearInternalBuffer,
+                    MicroOp::TickClock]; // jump means no need to change PC
             }
 
             else if (instr & 0b1100_1111) == 0xC1 {
@@ -1019,7 +1085,6 @@ impl<'a> CPU<'a> {
                     self.micro_op_queue.push_back(MicroOp::ClearInternalBuffer);
                     self.micro_op_queue.push_back(MicroOp::Itik);
                 }
-                
             },
             MicroOp::JumpAtBuffered16bitAddr => {
                 if self.instr_additional_bytes.len() != 2 {
@@ -1057,7 +1122,80 @@ impl<'a> CPU<'a> {
                 self.f.set_h(val & 0b0010_0000 == 0b0010_0000);
                 self.f.set_c(val & 0b0001_0000 == 0b0001_0000);
             },
-              
+            MicroOp::CopyCurrentPCAddrPartToSPAddr(byte_part) => {
+                if byte_part == 0 {
+                    let byte = (self.pc & 0x00FF) as u8 ;
+                    self.bus.mem_write(self.sp, byte);
+                }
+                else if byte_part == 1 {
+                    let byte = ((self.pc & 0xFF00) >> 8) as u8 ;
+                    self.bus.mem_write(self.sp, byte);
+                }
+                else {
+                    panic!("byte_part should be 0 or 1, not {}", byte_part);
+                }
+            },
+            MicroOp::CopySPAddrToBuffer16BytePart => {
+                let byte = self.bus.mem_read(self.sp);
+                self.instr_additional_bytes.push(byte);
+            },
+            MicroOp::EvaluateConditionAndMakeCall(cond) => {
+                /* evaluate
+                    if true
+                        itik
+                        decr sp
+                        tickclock
+                        write msb
+                        decr sp
+                        tickclock
+                        write lsb
+                        make jump
+                        clearbuffer
+                        tickclock // only tickclock, no pc+1 as jump was done
+                    if false
+                        clearbuffer
+                        itik
+                */
+                trace!("Microop evaluate before call with cond: {:?} f: {}", cond, self.f);
+                let result = self.evaluate_condition(cond);
+                trace!("Condition evaluation result: {}", result);
+                if result {
+                    self.micro_op_queue.push_back(MicroOp::Itik);
+                    self.micro_op_queue.push_back(MicroOp::DecSP);
+                    self.micro_op_queue.push_back(MicroOp::TickClock);
+                    self.micro_op_queue.push_back(MicroOp::CopyCurrentPCAddrPartToSPAddr(1));
+                    self.micro_op_queue.push_back(MicroOp::DecSP);
+                    self.micro_op_queue.push_back(MicroOp::TickClock);
+                    self.micro_op_queue.push_back(MicroOp::CopyCurrentPCAddrPartToSPAddr(0));
+                    self.micro_op_queue.push_back(MicroOp::JumpAtBuffered16bitAddr);
+                    self.micro_op_queue.push_back(MicroOp::ClearInternalBuffer);
+                    self.micro_op_queue.push_back(MicroOp::TickClock);
+                }
+                else {
+                    self.micro_op_queue.push_back(MicroOp::ClearInternalBuffer);
+                    self.micro_op_queue.push_back(MicroOp::Itik);
+                }
+            },
+            MicroOp::EvaluateConditionAndMakeReturn(cond) => {
+                trace!("Microop evaluate before return with cond: {:?} f: {}", cond, self.f);
+                let result = self.evaluate_condition(cond);
+                trace!("Condition evaluation result: {}", result);
+                if result {
+                    self.micro_op_queue.push_back(MicroOp::TickClock);
+                    self.micro_op_queue.push_back(MicroOp::CopySPAddrToBuffer16BytePart);
+                    self.micro_op_queue.push_back(MicroOp::IncSP);
+                    self.micro_op_queue.push_back(MicroOp::TickClock);
+                    self.micro_op_queue.push_back(MicroOp::CopySPAddrToBuffer16BytePart);
+                    self.micro_op_queue.push_back(MicroOp::IncSP);
+                    self.micro_op_queue.push_back(MicroOp::TickClock);
+                    self.micro_op_queue.push_back(MicroOp::JumpAtBuffered16bitAddr);
+                    self.micro_op_queue.push_back(MicroOp::ClearInternalBuffer);
+                    self.micro_op_queue.push_back(MicroOp::TickClock);
+                }
+                else {
+                    self.micro_op_queue.push_back(MicroOp::Itik);
+                }
+            },
         }
     }
 
