@@ -263,6 +263,14 @@ impl eframe::App for MyEguiApp {
 
                 egui::Grid::new("register_grid").min_col_width(70.).show(ui, |ui| {
                     ui.style_mut().override_font_id = Some(FontId { size: 15. , family: FontFamily::Monospace });
+
+                    fn _render_bool(b: bool) ->  impl Into<WidgetText> {
+                        if b {
+                            RichText::new("1").background_color(Color32::GRAY).color(Color32::BLACK)
+                        } else {
+                            RichText::new("0")
+                        }
+                    }
                     
                     ui.label("A");
                     ui.label(RichText::new(format!("{:#04X}", self.cpu_state.a)).monospace());
@@ -275,13 +283,6 @@ impl eframe::App for MyEguiApp {
                             ui.label("C");
                         });
                         ui.horizontal(|ui| {
-                            fn _render_bool(b: bool) ->  impl Into<WidgetText> {
-                                if b {
-                                    RichText::new("1").background_color(Color32::GRAY).color(Color32::BLACK)
-                                } else {
-                                    RichText::new("0")
-                                }
-                            }
                             ui.label(_render_bool(self.cpu_state.f.z()));
                             ui.label(_render_bool(self.cpu_state.f.n()));
                             ui.label(_render_bool(self.cpu_state.f.h()));
@@ -312,6 +313,9 @@ impl eframe::App for MyEguiApp {
                     ui.label(RichText::new(format!("{:#06X}", self.cpu_state.sp)).monospace());
                     ui.label("PC");
                     ui.label(RichText::new(format!("{:#06X}", self.cpu_state.pc)).monospace());
+                    ui.end_row();
+                    ui.label("IME");
+                    ui.label(_render_bool(self.cpu_state.ime));
                     ui.end_row();
 
                     //ui.style_mut().override_font_id = Some(FontId { size: 12. , family: FontFamily::Monospace });

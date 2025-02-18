@@ -163,6 +163,8 @@ pub struct CPU<'a> {
     pub sp: u16,
     pub pc: u16,
 
+    pub ime: bool,
+
     pub bus: &'a mut Bus,
     pub opcodes: &'a OpcodeFile,
 
@@ -183,6 +185,9 @@ pub struct CPU<'a> {
     // flag used when the prefix byte is encoutered to signal that next byte is a CB instruction
     // this flag shouldn't be used any further, current_instr should be used for prefix/non-prefix information
     pub current_is_cb_prefixed: bool,
+
+    // flag used with EI that takes effect only after the following instruction
+    pub ei_after_next_instr: bool,
 }
 
 impl<'a> Display for CPU<'a> {
@@ -208,6 +213,7 @@ impl<'a> CPU<'a> {
             h: 0, l: 0,
             sp: 0,
             pc: 0,
+            ime: false,
             bus,
             opcodes: opcode_file,
             //wait_tick_count: 0,
@@ -216,6 +222,7 @@ impl<'a> CPU<'a> {
             current_instr: CurrentInstruction::Unprefixed(0x00),
             instr_additional_bytes: vec![],
             current_is_cb_prefixed: false,
+            ei_after_next_instr: false,
         };
     }
 
@@ -271,6 +278,14 @@ impl<'a> CPU<'a> {
     pub fn do_work(&mut self) {
         
         if self.micro_op_queue.is_empty() {
+            // previous instruction has been entirely carried out, resolve EI
+            if self.ei_after_next_instr {
+                // should this be at the end of the function so it happens at the end of the current cycle ?
+                trace!("Set IME");
+                self.ime = true;
+                self.ei_after_next_instr = false;
+            }
+
             trace!("Fetch instructions infos");
 
             let instr = self.bus.mem_read(self.pc);
@@ -714,9 +729,20 @@ impl<'a> CPU<'a> {
                 ];
             }
             else if instr == 0xD9 {
-                trace!("RETI");
-                debug!("Opcode {:#04X} not managed yet", instr);
-                todo!();
+                trace!("RETI"); // = EI then RET
+                self.ei_after_next_instr = true;
+                return vec![
+                    MicroOp::TickClock,
+                    MicroOp::CopySPAddrToBuffer16BytePart,
+                    MicroOp::IncSP,
+                    MicroOp::TickClock,
+                    MicroOp::CopySPAddrToBuffer16BytePart,
+                    MicroOp::IncSP,
+                    MicroOp::TickClock,
+                    MicroOp::JumpAtBuffered16bitAddr,
+                    MicroOp::ClearInternalBuffer,
+                    MicroOp::TickClock,
+                ];
             }
             else if (instr & 0b1110_0111) == 0xC2 {
                 trace!("JP cc, imm16");
@@ -849,6 +875,16 @@ impl<'a> CPU<'a> {
                 }
             }
 
+            else if instr == 0xF3 {
+                trace!("DI");
+                self.ime = false;
+                return vec![MicroOp::Itik];
+            }
+            else if instr == 0xFB {
+                trace!("EI");
+                self.ei_after_next_instr = true;
+                return vec![MicroOp::Itik];
+            }
 
             else {
                 debug!("Opcode {:#04X} not managed yet", instr);
@@ -1412,6 +1448,8 @@ pub struct CPUState {
     pub sp: u16,
     pub pc: u16,
 
+    pub ime: bool,
+
     pub buffer: Vec<u8>,
     pub current_instr: CurrentInstruction,
 
@@ -1432,6 +1470,8 @@ impl CPUState {
         
             sp: cpu.sp,
             pc: cpu.pc,
+
+            ime: cpu.ime,
 
             buffer: cpu.instr_additional_bytes.clone(),
             current_instr: cpu.current_instr.clone(),
