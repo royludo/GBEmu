@@ -108,6 +108,14 @@ pub enum MicroOp {
     CopySPAddrToBuffer16BytePart,
     EvaluateConditionAndMakeReturn(Cond),
 
+    WriteAToCptrHi,
+    WriteCptrHiToA,
+    WriteAToBufferAsPtrHi,
+    WriteBufferAsPtrHiToA,
+
+    WriteBuffer16PtrToA,
+    WriteAtoBuffer16Ptr,
+
     TickClock,
     IncrPC,
     Itik, // = IncrPC and then TickClock
@@ -874,6 +882,73 @@ impl<'a> CPU<'a> {
                     ];
                 }
             }
+            else if instr == 0xE2 {
+                trace!("LDH [C], A");
+                return vec![
+                    MicroOp::TickClock,
+                    MicroOp::WriteAToCptrHi,
+                    MicroOp::Itik,
+                ];
+            }
+            else if instr == 0xE0 {
+                trace!("LDH [imm8], A");
+                return vec![
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::TickClock,
+                    MicroOp::WriteAToBufferAsPtrHi,
+                    MicroOp::ClearInternalBuffer,
+                    MicroOp::Itik,
+                ];
+            }
+            else if instr == 0xEA {
+                trace!("LD [imm16], A");
+                return vec![
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::TickClock,
+                    MicroOp::WriteAtoBuffer16Ptr,
+                    MicroOp::ClearInternalBuffer,
+                    MicroOp::Itik,
+                ];
+            }
+            else if instr == 0xF2 {
+                trace!("LDH A, [C]");
+                return vec![
+                    MicroOp::TickClock,
+                    MicroOp::WriteCptrHiToA,
+                    MicroOp::Itik,
+                ];
+            }
+            else if instr == 0xF0 {
+                trace!("LDH A, [imm8]");
+                return vec![
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::TickClock,
+                    MicroOp::WriteBufferAsPtrHiToA,
+                    MicroOp::ClearInternalBuffer,
+                    MicroOp::Itik,
+                ];
+            }
+            else if instr == 0xFA {
+                trace!("LD A, [imm16]");
+                return vec![
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::TickClock,
+                    MicroOp::WriteBuffer16PtrToA,
+                    MicroOp::ClearInternalBuffer,
+                    MicroOp::Itik,
+                ];
+            }
+
+
+
 
             else if instr == 0xF3 {
                 trace!("DI");
@@ -885,6 +960,7 @@ impl<'a> CPU<'a> {
                 self.ei_after_next_instr = true;
                 return vec![MicroOp::Itik];
             }
+           
 
             else {
                 debug!("Opcode {:#04X} not managed yet", instr);
@@ -1232,6 +1308,44 @@ impl<'a> CPU<'a> {
                     self.micro_op_queue.push_back(MicroOp::Itik);
                 }
             },
+            MicroOp::WriteAToCptrHi => {
+                let addr = 0xFF00 | self.c as u16;
+                self.bus.mem_write(addr, self.a);
+            },
+            MicroOp::WriteCptrHiToA =>{
+                let addr = 0xFF00 | self.c as u16;
+                self.a = self.bus.mem_read(addr);
+            },
+            MicroOp::WriteAToBufferAsPtrHi => {
+                if self.instr_additional_bytes.len() != 1 {
+                    panic!("Length of cpu byte buffer is {} and not 1, undefined behavior", self.instr_additional_bytes.len());
+                }
+                let addr = 0xFF00 | self.instr_additional_bytes[0] as u16;
+                self.bus.mem_write(addr, self.a);
+            },
+            MicroOp::WriteBufferAsPtrHiToA => {
+                if self.instr_additional_bytes.len() != 1 {
+                    panic!("Length of cpu byte buffer is {} and not 1, undefined behavior", self.instr_additional_bytes.len());
+                }
+                let addr = 0xFF00 | self.instr_additional_bytes[0] as u16;
+                self.a = self.bus.mem_read(addr);
+            },
+            MicroOp::WriteBuffer16PtrToA => {
+                if self.instr_additional_bytes.len() != 2 {
+                    panic!("Length of cpu byte buffer is {} and not 2, undefined behavior", self.instr_additional_bytes.len());
+                }
+                let addr = ((self.instr_additional_bytes[1] as u16) << 8)  | self.instr_additional_bytes[0] as u16;
+                self.a = self.bus.mem_read(addr);
+            },
+            MicroOp::WriteAtoBuffer16Ptr => {
+                if self.instr_additional_bytes.len() != 2 {
+                    panic!("Length of cpu byte buffer is {} and not 2, undefined behavior", self.instr_additional_bytes.len());
+                }
+                let addr = ((self.instr_additional_bytes[1] as u16) << 8)  | self.instr_additional_bytes[0] as u16;
+                self.bus.mem_write(addr, self.a);
+            },
+            
+            
         }
     }
 
@@ -1455,9 +1569,10 @@ pub struct CPUState {
 
     pub pc_surrounding_mem: MemChunk,
     pub sp_surrounding_mem: MemChunk,
+    pub add_addr_surrounding_mem: MemChunk,
 }
 impl CPUState {
-    pub fn from_cpu(cpu: &CPU) -> Self {
+    pub fn from_cpu(cpu: &CPU, add_addr_watched: u16) -> Self {
         return CPUState { 
             a: cpu.a, 
             f: cpu.f,
@@ -1478,6 +1593,7 @@ impl CPUState {
 
             pc_surrounding_mem: Self::mem_range_from_ptr(cpu, cpu.pc, 2),
             sp_surrounding_mem: Self::mem_range_from_ptr(cpu, cpu.sp, 2),
+            add_addr_surrounding_mem: Self::mem_range_from_ptr(cpu, add_addr_watched, 2),
         
         };
     }

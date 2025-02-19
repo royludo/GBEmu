@@ -25,7 +25,7 @@ impl<'a> Clock<'a> {
         return Clock{tick_count: 0, mode, cpu: cpu};
     }
 
-    pub fn start(&mut self, tx: Option<SyncSender<CPUState>>, rx: Option<Receiver<u8>>) {
+    pub fn start(&mut self, tx: Option<SyncSender<CPUState>>, rx: Option<Receiver<u16>>) {
         match self.mode {
             ClockMode::Step => {
                 loop {
@@ -73,11 +73,11 @@ impl<'a> Clock<'a> {
         self.tick_count += 4;
     }
 
-    pub fn tick_mpsc(&mut self, tx: &SyncSender<CPUState>, rx: &Receiver<u8>) {
-        let receive_signal= rx.recv().unwrap();
+    pub fn tick_mpsc(&mut self, tx: &SyncSender<CPUState>, rx: &Receiver<u16>) {
+        let add_addr_watched= rx.recv().unwrap();
         debug!("Tick clock {}", self.tick_count);
         self.cpu.do_work();
-        let cpu_state = CPUState::from_cpu(&self.cpu);
+        let cpu_state = CPUState::from_cpu(&self.cpu, add_addr_watched);
         tx.send(cpu_state);
 
         debug!("End of tick clock {}", self.tick_count);

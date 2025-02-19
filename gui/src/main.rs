@@ -48,7 +48,7 @@ fn main() {
     
 
     let (sender_cpustate,rx_cpustate) = mpsc::sync_channel::<CPUState>(0);
-    let (sender_clocksignal,rx_clocksignal) = mpsc::sync_channel::<u8>(0);
+    let (sender_clocksignal,rx_clocksignal) = mpsc::sync_channel::<u16>(0);
     
 
     
@@ -101,7 +101,7 @@ fn main() {
 }
 
 struct MyEguiApp {
-    sender_clocksignal: SyncSender<u8>,
+    sender_clocksignal: SyncSender<u16>,
     rx_cpustate: Receiver<CPUState>,
 
     cpu_state: CPUState,
@@ -114,10 +114,12 @@ struct MyEguiApp {
     log_receiver: Receiver<String>,
     log_line_buffer: Vec<String>,
 
+    additional_addr_watched: String,
+
 }
 
 impl MyEguiApp {
-    fn new(cc: &eframe::CreationContext<'_>, sender_clocksignal: SyncSender<u8>, rx_cpustate: Receiver<CPUState>, log_receiver: Receiver<String>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, sender_clocksignal: SyncSender<u16>, rx_cpustate: Receiver<CPUState>, log_receiver: Receiver<String>) -> Self {
         // Customize egui here with cc.egui_ctx.set_fonts and cc.egui_ctx.set_visuals.
         // Restore app state using cc.storage (requires the "persistence" feature).
         // Use the cc.gl (a glow::Context) to create graphics shaders and buffers that you can use
@@ -129,6 +131,7 @@ impl MyEguiApp {
             custom_code_file_dialog: None,
             log_receiver: log_receiver,
             log_line_buffer: vec![],
+            additional_addr_watched: format!("{:04X}", 0xFF00),
          }
     }
 
@@ -257,7 +260,9 @@ impl eframe::App for MyEguiApp {
 
                 if ui.add(egui::Button::new("Tick clock [T]")).clicked() 
                     ||  ctx.input(|i| i.key_pressed(Key::T)) {
-                    self.sender_clocksignal.send(1).unwrap();
+                    self.sender_clocksignal.send(
+                        u16::from_str_radix( self.additional_addr_watched.as_str(), 16).unwrap()
+                    ).unwrap();
                     self.cpu_state = self.rx_cpustate.recv().unwrap();
                 }
 
@@ -345,7 +350,14 @@ impl eframe::App for MyEguiApp {
                 Self::memchunk_widget(ui, "pc_mem_grid", &self.cpu_state.pc_surrounding_mem);  
                 ui.add_space(5.);  
                 ui.label("SP addr area");
-                Self::memchunk_widget(ui, "sp_mem_grid", &self.cpu_state.sp_surrounding_mem);            
+                Self::memchunk_widget(ui, "sp_mem_grid", &self.cpu_state.sp_surrounding_mem);   
+
+                ui.add_space(5.);
+                ui.horizontal(|ui| {
+                    ui.label("Watch address: ");
+                    ui.add(egui::TextEdit::singleline(&mut self.additional_addr_watched));
+                });
+                Self::memchunk_widget(ui, "additional_mem_grid", &self.cpu_state.add_addr_surrounding_mem);              
 
 
             });

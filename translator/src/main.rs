@@ -116,7 +116,12 @@ fn main() {
                     code_line.push_str(", ");
                 },
                 Token::Imm8(val) => {
-                    code_line.push_str("n8, ");
+                    if code_line.starts_with("LDH") {
+                        code_line.push_str("[a8], ");
+                    }
+                    else {
+                        code_line.push_str("n8, ");
+                    }
                     n8_vals.push(val);
                 },
                 Token::Imm16(val) => {
