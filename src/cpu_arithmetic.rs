@@ -245,6 +245,18 @@ pub fn perform_ADD_to_HL_16(cpu: &mut CPU, val: u16) -> u16 {
     return result;
 }
 
+pub fn perform_ADD_signed_to_SP(cpu: &mut CPU, val: i8) -> u16 {
+    let sp_lo = (cpu.sp & 0x00FF) as u8;
+    let (result, is_overflow) = sp_lo.overflowing_add_signed(val);
+    let is_half_carry = check_add_half_carry(sp_lo, val as u8);
+    cpu.f.set_z(false);
+    cpu.f.set_n(false);
+    cpu.f.set_h(is_half_carry);
+    cpu.f.set_c(is_overflow);
+    let (true_result, _) = cpu.sp.overflowing_add_signed(val as i16);
+    return true_result;
+}
+
 
 #[cfg(test)]
 mod tests {

@@ -116,6 +116,10 @@ pub enum MicroOp {
     WriteBuffer16PtrToA,
     WriteAtoBuffer16Ptr,
 
+    CopyHLtoSP,
+    AddBufferAsE8toSP,
+    CopyBufferAsE8PlusSPtoHL,
+
     TickClock,
     IncrPC,
     Itik, // = IncrPC and then TickClock
@@ -946,10 +950,37 @@ impl<'a> CPU<'a> {
                     MicroOp::Itik,
                 ];
             }
-
-
-
-
+            else if instr == 0xE8 {
+                trace!("ADD SP, e8");
+                return vec![
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::TickClock,
+                    MicroOp::TickClock,
+                    MicroOp::AddBufferAsE8toSP,
+                    MicroOp::ClearInternalBuffer,
+                    MicroOp::Itik,
+                ];
+            }
+            else if instr == 0xF8 {
+                trace!("LD HL, SP+e8");
+                return vec![
+                    MicroOp::Itik,
+                    MicroOp::BufferCurrentByte,
+                    MicroOp::TickClock,
+                    MicroOp::CopyBufferAsE8PlusSPtoHL,
+                    MicroOp::ClearInternalBuffer,
+                    MicroOp::Itik,
+                ];
+            }
+            else if instr == 0xF9 {
+                trace!("LD SP, HL");
+                return vec![
+                    MicroOp::TickClock,
+                    MicroOp::CopyHLtoSP,
+                    MicroOp::Itik,
+                ];
+            }
             else if instr == 0xF3 {
                 trace!("DI");
                 self.ime = false;
@@ -960,11 +991,8 @@ impl<'a> CPU<'a> {
                 self.ei_after_next_instr = true;
                 return vec![MicroOp::Itik];
             }
-           
-
             else {
-                debug!("Opcode {:#04X} not managed yet", instr);
-                todo!();
+                panic!("An opcode was not managed, should not happen here");
             }
         }
         else {
@@ -1344,8 +1372,23 @@ impl<'a> CPU<'a> {
                 let addr = ((self.instr_additional_bytes[1] as u16) << 8)  | self.instr_additional_bytes[0] as u16;
                 self.bus.mem_write(addr, self.a);
             },
-            
-            
+            MicroOp::CopyHLtoSP => {
+                self.sp = self.read_hl();
+            },
+            MicroOp::AddBufferAsE8toSP => {
+                if self.instr_additional_bytes.len() != 1 {
+                    panic!("Length of cpu byte buffer is {} and not 1, undefined behavior", self.instr_additional_bytes.len());
+                }
+                let result = perform_ADD_signed_to_SP(self, self.instr_additional_bytes[0] as i8);
+                self.sp = result;
+            },
+            MicroOp::CopyBufferAsE8PlusSPtoHL => {
+                if self.instr_additional_bytes.len() != 1 {
+                    panic!("Length of cpu byte buffer is {} and not 1, undefined behavior", self.instr_additional_bytes.len());
+                }
+                let result = perform_ADD_signed_to_SP(self, self.instr_additional_bytes[0] as i8);
+                self.write_hl(result);
+            },
         }
     }
 

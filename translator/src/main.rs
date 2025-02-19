@@ -119,6 +119,12 @@ fn main() {
                     if code_line.starts_with("LDH") {
                         code_line.push_str("[a8], ");
                     }
+                    else if code_line.starts_with("ADD SP") {
+                        code_line.push_str("e8, ");
+                    }
+                    else if code_line.starts_with("LD HL, SP+") {
+                        code_line.push_str("e8, ");
+                    }
                     else {
                         code_line.push_str("n8, ");
                     }
