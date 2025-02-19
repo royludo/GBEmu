@@ -270,7 +270,7 @@ impl<'a> CPU<'a> {
     }
 
     /*
-        TODO rework clock ticking
+        rework clock ticking
         let cpu run micro operations in succession
         cpu says how much cycle in spent, returns it
         then give thoses cycles to other components to run
@@ -544,8 +544,31 @@ impl<'a> CPU<'a> {
             }
             else if instr == 0b0010_0111 {
                 trace!("DAA");
-                debug!("Opcode {:#04X} not managed yet", instr);
-                todo!();
+                let (result, is_overflow) = if self.f.n() {
+                    let mut adjust = 0x00;
+                    if self.f.h() {
+                        adjust += 0x06;
+                    }
+                    if self.f.c() {
+                        adjust += 0x60;
+                    }
+                    self.a.overflowing_sub(adjust)
+                }
+                else {
+                    let mut adjust = 0x00;
+                    if self.f.h() || ((self.a & 0x0F) > 0x09) {
+                        adjust += 0x06;
+                    }
+                    if self.f.c() || self.a > 0x9F {
+                        adjust += 0x60;
+                    }
+                    self.a.overflowing_add(adjust)
+                };
+                self.f.set_z(result == 0);
+                self.f.set_h(false);
+                self.f.set_c(is_overflow);
+                self.a = result;
+                return vec![MicroOp::Itik];
             }
             else if instr == 0b0010_1111 {
                 trace!("CPL");
@@ -996,8 +1019,7 @@ impl<'a> CPU<'a> {
             }
         }
         else {
-            debug!("Opcode {:#04X} not managed yet", instr);
-            todo!();
+            panic!("An opcode was not managed, should not happen here");
         }
 
     }
