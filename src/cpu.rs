@@ -615,7 +615,8 @@ impl<'a> CPU<'a> {
             }
             else if instr == 0b0001_0000 {
                 trace!("STOP");
-                todo!();
+                // TODO
+                return vec![MicroOp::Itik];
             }
             else {
                 panic!("An opcode was not managed, should not happen here");
@@ -625,8 +626,7 @@ impl<'a> CPU<'a> {
             trace!("LD block");
             if instr == 0x76 {
                 // TODO special case, LD [hl] [hl] gives HALT
-                todo!();
-                //return OpResult::default();
+                return vec![MicroOp::Itik];
             }
             else {
                 let dest = R8::from_mask(instr, 0b0011_1000); // (instr & 0b0011_1000) >> 3;
@@ -840,7 +840,24 @@ impl<'a> CPU<'a> {
                     MicroOp::ClearInternalBuffer,
                     MicroOp::TickClock]; // jump means no need to change PC
             }
-
+            else if (instr & 0b1100_0111) == 0xC7 {
+                trace!("RST vec");
+                let addr = ((instr & 0b0011_1000) >> 3) * 8;
+                trace!("Call addr: {:#04X}", addr);
+                self.instr_additional_bytes.push(addr);
+                self.instr_additional_bytes.push(0x00);
+                return vec![
+                    MicroOp::TickClock,
+                    MicroOp::DecSP,
+                    MicroOp::TickClock,
+                    MicroOp::CopyCurrentPCAddrPartToSPAddr(1),
+                    MicroOp::DecSP,
+                    MicroOp::TickClock,
+                    MicroOp::CopyCurrentPCAddrPartToSPAddr(0),
+                    MicroOp::JumpAtBuffered16bitAddr,
+                    MicroOp::ClearInternalBuffer,
+                    MicroOp::TickClock]; // jump means no need to change PC
+            }
             else if (instr & 0b1100_1111) == 0xC1 {
                 trace!("POP r16stk");
                 let reg = (instr & 0b0011_0000) >> 4;

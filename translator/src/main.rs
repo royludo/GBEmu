@@ -125,6 +125,9 @@ fn main() {
                     else if code_line.starts_with("LD HL, SP+") {
                         code_line.push_str("e8, ");
                     }
+                    else if code_line.starts_with("RST") {
+                        code_line.push_str(format!("${:02X}, ", val).as_str());
+                    }
                     else {
                         code_line.push_str("n8, ");
                     }
@@ -167,7 +170,7 @@ fn main() {
         else {
             let hex_opcode = code_line_map.get(&code_line).unwrap();
             result_hex_code.append(&mut hex_opcode.clone());
-            if !n8_vals.is_empty() {
+            if !n8_vals.is_empty() && !code_line.starts_with("RST") {
                 result_hex_code.push(n8_vals[0]);
             }
             if !n16_vals.is_empty() {
