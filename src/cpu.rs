@@ -1,7 +1,7 @@
 use std::{collections::VecDeque, fmt::Display, u16};
 
 use bitfield_struct::bitfield;
-use log::{debug, trace};
+use log::{debug, error, trace};
 use crate::{bus::Bus, cpu_arithmetic::*};
 use opcode_parser::{Opcode, OpcodeFile};
 
@@ -219,12 +219,12 @@ impl<'a> Display for CPU<'a> {
 impl<'a> CPU<'a> {
     pub fn new(bus: &'a mut Bus, opcode_file: &'a OpcodeFile) -> Self {
         return CPU {
-            a: 0, f: Freg::default(),
-            b: 0, c: 0,
-            d: 0, e: 0,
-            h: 0, l: 0,
-            sp: 0,
-            pc: 0,
+            a: 0x01, f: Freg::default(),
+            b: 0xFF, c: 0x13,
+            d: 0, e: 0xC1,
+            h: 0x84, l: 0x03,
+            sp: 0xFFFE,
+            pc: 0x0100,
             ime: false,
             bus,
             opcodes: opcode_file,
@@ -614,7 +614,7 @@ impl<'a> CPU<'a> {
                 ];
             }
             else if instr == 0b0001_0000 {
-                trace!("STOP");
+                error!("STOP");
                 // TODO
                 return vec![MicroOp::Itik];
             }
@@ -626,6 +626,7 @@ impl<'a> CPU<'a> {
             trace!("LD block");
             if instr == 0x76 {
                 // TODO special case, LD [hl] [hl] gives HALT
+                error!("HALT");
                 return vec![MicroOp::Itik];
             }
             else {
@@ -1234,7 +1235,9 @@ impl<'a> CPU<'a> {
                 }
                 // casting directly to i16 padds with 0 so we lose the negative
                 // going through i8 then i16 padds with 1 correctly
-                let offset = self.instr_additional_bytes[0] as i8 as i16;
+                // important: see this https://www.reddit.com/r/EmuDev/comments/jmo5x1/gameboy_0x20_instruction/
+                // offset is computed from the PC of the next instructions, so for me +1
+                let offset = self.instr_additional_bytes[0] as i8 as i16 + 1;
                 trace!("jump offset {:#04X} {:#010b} {}", offset, offset, offset);
                 self.pc = self.pc.checked_add_signed(offset).unwrap();
             },
