@@ -544,29 +544,26 @@ impl<'a> CPU<'a> {
             }
             else if instr == 0b0010_0111 {
                 trace!("DAA");
-                let (result, is_overflow) = if self.f.n() {
-                    let mut adjust = 0x00;
-                    if self.f.h() {
-                        adjust += 0x06;
-                    }
-                    if self.f.c() {
-                        adjust += 0x60;
-                    }
-                    self.a.overflowing_sub(adjust)
+
+                // see https://blog.ollien.com/posts/gb-daa/
+                let mut adjust = 0_u8;
+	            let mut should_carry = false;
+
+                if (!self.f.n() && self.a & 0xF > 0x09) || self.f.h() {
+                    adjust += 0x06;
                 }
-                else {
-                    let mut adjust = 0x00;
-                    if self.f.h() || ((self.a & 0x0F) > 0x09) {
-                        adjust += 0x06;
-                    }
-                    if self.f.c() || self.a > 0x9F {
-                        adjust += 0x60;
-                    }
-                    self.a.overflowing_add(adjust)
+                if (!self.f.n() && self.a > 0x99) || self.f.c() {
+                    adjust += 0x60;
+                    should_carry = true;
+                }
+                let result = if !self.f.n() {
+                    self.a.wrapping_add(adjust)
+                } else {
+                    self.a.wrapping_sub(adjust)
                 };
                 self.f.set_z(result == 0);
                 self.f.set_h(false);
-                self.f.set_c(is_overflow);
+                self.f.set_c(should_carry);
                 self.a = result;
                 return vec![MicroOp::Itik];
             }
