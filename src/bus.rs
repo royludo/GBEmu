@@ -1,6 +1,6 @@
 use std::{fs::File, io::Read, path::Path};
 
-use log::{debug, trace};
+use log::{debug, error, trace};
 
 use crate::cartridge::Cart;
 
@@ -34,7 +34,11 @@ impl Bus {
 
     pub fn mem_write(&mut self, addr: u16, val: u8) {
         debug!("Writing to bus at {:#06X}: {:#04X}", addr, val);
-        self.memory[addr as usize] = val;
+        if addr > 0x7FFF {
+            self.memory[addr as usize] = val;
+        }
+        // else trying to write to ROM
+        //error!("Trying to write to ROM at {:#06X}", addr);
     }
     
     pub fn overwrite_from_file(&mut self, start_byte: usize, path: impl AsRef<Path>) {
