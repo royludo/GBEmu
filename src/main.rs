@@ -31,7 +31,7 @@ fn main() {
     ).unwrap();
 
     //let cart = Cart::load_file("C:\\Jeux\\emulation\\GB\\Tetris (World) (Rev 1).gb".to_owned());
-    let mut cartridge_path = PathBuf::new().join(".\\").join("blargg_roms").join(blargg11);
+    let mut cartridge_path = PathBuf::new().join(".\\").join("blargg_roms").join(blargg3);
     cartridge_path.set_extension("gb");
     println!("{:?}", cartridge_path.as_os_str());
     let cart = Cart::load_file(cartridge_path.as_os_str());
