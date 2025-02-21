@@ -1,4 +1,4 @@
-use std::{fs::File, io::Read, path::Path, sync::mpsc};
+use std::{fs::File, io::Read, path::{Path, PathBuf}, sync::mpsc};
 
 use cpu::{CPUState, Freg};
 use log::{trace, Level, LevelFilter};
@@ -7,6 +7,16 @@ use simplelog::{Color, ColorChoice, Config, ConfigBuilder, TermLogger, TerminalM
 
 use GBEmu::{bus::Bus, cartridge::Cart, clock::{self, Clock}, cpu::{self, CPU}};
 
+const blargg1: &str = "01-special";
+const blargg3: &str = "03-op sp,hl";
+const blargg4: &str = "04-op r,imm";
+const blargg5: &str = "05-op rp";
+const blargg6: &str = "06-ld r,r";
+const blargg7: &str = "07-jr,jp,call,ret,rst";
+const blargg8: &str = "08-misc instrs";
+const blargg9: &str = "09-op r,r";
+const blargg10: &str = "10-bit ops";
+const blargg11: &str = "11-op a,(hl)";
 
 fn main() {
     println!("Hello, world!");
@@ -14,21 +24,24 @@ fn main() {
         .set_level_color(Level::Trace, Some(Color::Black))
         .build();
     TermLogger::init(
-        LevelFilter::Trace,
+        LevelFilter::Error,
         config,
         TerminalMode::Stdout,
         ColorChoice::Auto,
     ).unwrap();
 
-    let cart = Cart::load_file("C:\\Jeux\\emulation\\GB\\Tetris (World) (Rev 1).gb".to_owned());
+    //let cart = Cart::load_file("C:\\Jeux\\emulation\\GB\\Tetris (World) (Rev 1).gb".to_owned());
+    let mut cartridge_path = PathBuf::new().join(".\\").join("blargg_roms").join(blargg10);
+    cartridge_path.set_extension("gb");
+    println!("{:?}", cartridge_path.as_os_str());
+    let cart = Cart::load_file(cartridge_path.as_os_str());
     //println!("{:?}", cart);
     println!("{:02X?}", &cart.bytes[0x00..0x10]);
     let mut bus = Bus::new();
     bus.load_cartridge(cart);
     println!("{:02X?}", &bus.memory[0x4000..0x4010]);
     println!("init mem: {:02X?}", &bus.memory[0x0100..0x0110]);
-    bus.overwrite_from_file(0x0100,"bytecode.gbasm");
-    //overwrite_memory(&mut bus);
+    //bus.overwrite_from_file(0x0100,"bytecode.gbasm");
     println!("after   : {:02X?}", &bus.memory[0x0100..0x0110]);
 
     let opcode_file = parse_opcode_file("opcodes.json");
@@ -47,10 +60,11 @@ fn main() {
     //println!("{:?}", cpu.f);
 
     cpu.pc = 0x0100;
-    cpu.b = 0xFF;
+    /*cpu.b = 0xFF;
     cpu.c = 0x01;
-    cpu.write_hl(0x109);
-    let mut clock = Clock::new(clock::ClockMode::Step, &mut cpu);
+    cpu.write_hl(0x109);*/
+    //let mut clock = Clock::new(clock::ClockMode::Step, &mut cpu);
+    let mut clock = Clock::new(clock::ClockMode::Unlimited, &mut cpu);
     clock.start(None, None);
 }
 

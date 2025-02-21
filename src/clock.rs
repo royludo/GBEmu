@@ -1,6 +1,6 @@
 use std::{io::{stdin, stdout, Read, Write}, sync::mpsc::{Receiver, SyncSender}, thread, time};
 
-use log::{debug, trace};
+use log::{debug, error, trace};
 
 use crate::cpu::{CPUState, CPU};
 
@@ -10,6 +10,7 @@ pub enum ClockMode {
     Step,
     Stop_at(u64),
     Continuous(u64),
+    Unlimited,
     MessagePassingStep,
 }
 
@@ -45,6 +46,11 @@ impl<'a> Clock<'a> {
                     thread::sleep(time_interval)
                 }
             },
+            ClockMode::Unlimited => {
+                loop {
+                    self.tick();
+                }
+            }
             ClockMode::MessagePassingStep => {
                 let tx = tx.unwrap();
                 let rx = rx.unwrap();
@@ -68,6 +74,20 @@ impl<'a> Clock<'a> {
             self.cpu.micro_op_queue.push_back(op);
         }*/
 
+        let sc = self.cpu.bus.mem_read(0xFF02);
+        if sc == 0x81 {
+            let sb = self.cpu.bus.mem_read(0xFF01);
+            print!("{}", sb as char);
+            self.cpu.bus.mem_write(0xFF02, 0x00);
+        }
+
+        /*if self.tick_count % 10_000_000 == 0 {
+            println!("{}", self.cpu);
+            println!("End of tick clock {}", self.tick_count);
+        }*/
+
+        debug!("End of tick clock {}", self.tick_count);
+        trace!("=========================================================");
         // update tick accordingly
         //self.tick_count += op_result.incr_cycle as u64;
         self.tick_count += 4;

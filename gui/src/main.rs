@@ -55,14 +55,15 @@ fn main() {
     //clock.start(Some(sender_cpustate), Some(rx_clocksignal));
     let handler = thread::spawn(move || {
 
-        let cart = Cart::load_file("C:\\Jeux\\emulation\\GB\\Tetris (World) (Rev 1).gb".to_owned());
+        //let cart = Cart::load_file("C:\\Jeux\\emulation\\GB\\Tetris (World) (Rev 1).gb".to_owned());
+        let cart = Cart::load_file(r"C:\Programmation\Rust\GBEmu\05-op rp.gb".to_owned());
         //println!("{:?}", cart);
         println!("{:02X?}", &cart.bytes[0x00..0x10]);
         let mut bus = Bus::new();
         bus.load_cartridge(cart);
         println!("{:02X?}", &bus.memory[0x4000..0x4010]);
         println!("init mem: {:02X?}", &bus.memory[0x0100..0x0110]);
-        bus.overwrite_from_file(0x0100,"bytecode.gbasm");
+        //bus.overwrite_from_file(0x0100,"bytecode.gbasm");
         //overwrite_memory(&mut bus);
         println!("after   : {:02X?}", &bus.memory[0x0100..0x0110]);
 
@@ -76,10 +77,10 @@ fn main() {
         //cpu.f.set_other(0b00010000); // error value out of bound
         //println!("{:?}", cpu.f);
 
-        cpu.pc = 0x0100;
+        /*cpu.pc = 0x0100;
         cpu.b = 0xFF;
         cpu.c = 0x01;
-        cpu.write_hl(0x109);
+        cpu.write_hl(0x109);*/
         
         let mut clock = Clock::new(clock::ClockMode::MessagePassingStep, &mut cpu);
         clock.start(Some(sender_cpustate), Some(rx_clocksignal));
