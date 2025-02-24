@@ -9,9 +9,12 @@ use crate::cpu::{CPUState, CPU};
 pub enum ClockMode {
     Step,
     Stop_at(u64),
+    Goto_tick_then_Step(u64),
     Continuous(u64),
     Unlimited,
     MessagePassingStep,
+    Goto_tick_then_MsgPassStep(u64),
+    Break_on_PCaddr_then_MsgPassStep(u16),
 }
 
 pub struct Clock<'a> {
@@ -39,6 +42,15 @@ impl<'a> Clock<'a> {
                     self.tick();
                 }
             },
+            ClockMode::Goto_tick_then_Step(tick_number) => {
+                while self.tick_count < tick_number {
+                    self.tick();
+                }
+                loop {
+                    self.tick();
+                    pause();
+                }
+            },
             ClockMode::Continuous(tick_per_second) => {
                 let time_interval = time::Duration::from_secs_f64(1.0 / tick_per_second as f64);
                 loop {
@@ -59,6 +71,32 @@ impl<'a> Clock<'a> {
                     //pause();
                 }
             },
+            ClockMode::Goto_tick_then_MsgPassStep(tick_number) => {
+                while self.tick_count < tick_number {
+                    self.tick();
+                }
+                
+                let tx = tx.unwrap();
+                let rx = rx.unwrap();
+                loop {
+                    self.tick_mpsc(&tx, &rx);
+                    //pause();
+                }
+            },
+            ClockMode::Break_on_PCaddr_then_MsgPassStep(addr) => {
+                while self.cpu.pc != addr {
+                    self.tick();
+                }
+                
+                let tx = tx.unwrap();
+                let rx = rx.unwrap();
+                loop {
+                    self.tick_mpsc(&tx, &rx);
+                    //pause();
+                }
+            },
+            
+            
         }
     }
 
@@ -88,6 +126,12 @@ impl<'a> Clock<'a> {
 
         debug!("End of tick clock {}", self.tick_count);
         trace!("=========================================================");
+        /*if self.cpu.pc == 0x020F {
+            println!("ERROR");
+            println!("{}", self.cpu);
+            println!("End of tick clock {}", self.tick_count);
+            panic!();
+        }*/
         // update tick accordingly
         //self.tick_count += op_result.incr_cycle as u64;
         self.tick_count += 4;

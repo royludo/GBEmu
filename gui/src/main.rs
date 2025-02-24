@@ -27,13 +27,13 @@ fn main() {
         .build();
     CombinedLogger::init(vec![
         TermLogger::new(
-            LevelFilter::Trace,
+            LevelFilter::Error,
             config.clone(),
             TerminalMode::Stdout,
             ColorChoice::Auto,
         ),
         WriteLogger::new(
-            LevelFilter::Trace,
+            LevelFilter::Error,
             config,
             logconsole)
         
@@ -56,7 +56,7 @@ fn main() {
     let handler = thread::spawn(move || {
 
         //let cart = Cart::load_file("C:\\Jeux\\emulation\\GB\\Tetris (World) (Rev 1).gb".to_owned());
-        let cart = Cart::load_file(r"C:\Programmation\Rust\GBEmu\05-op rp.gb".to_owned());
+        let cart = Cart::load_file(r"C:\Programmation\Rust\GBEmu\blargg_roms\07-jr,jp,call,ret,rst.gb".to_owned());
         //println!("{:?}", cart);
         println!("{:02X?}", &cart.bytes[0x00..0x10]);
         let mut bus = Bus::new();
@@ -82,7 +82,8 @@ fn main() {
         cpu.c = 0x01;
         cpu.write_hl(0x109);*/
         
-        let mut clock = Clock::new(clock::ClockMode::MessagePassingStep, &mut cpu);
+        //let mut clock = Clock::new(clock::ClockMode::MessagePassingStep, &mut cpu);
+        let mut clock = Clock::new(clock::ClockMode::Break_on_PCaddr_then_MsgPassStep(0xC652), &mut cpu);
         clock.start(Some(sender_cpustate), Some(rx_clocksignal));
     });
 
@@ -114,6 +115,7 @@ struct MyEguiApp {
 
     log_receiver: Receiver<String>,
     log_line_buffer: Vec<String>,
+    log_size: usize, // number of lines to show
 
     additional_addr_watched: String,
 
@@ -132,6 +134,7 @@ impl MyEguiApp {
             custom_code_file_dialog: None,
             log_receiver: log_receiver,
             log_line_buffer: vec![],
+            log_size: 500,
             additional_addr_watched: format!("{:04X}", 0xFF00),
          }
     }
@@ -373,7 +376,7 @@ impl eframe::App for MyEguiApp {
                 //ui.add_sized([200., 300.],
                 ui.add(
                     egui::TextEdit::multiline(
-                    &mut self.log_line_buffer/*.as_slice()[10.max(self.log_line_buffer.len())-10..]*/.join(""))
+                    &mut self.log_line_buffer.as_slice()[self.log_size.max(self.log_line_buffer.len())-self.log_size..].join(""))
                     //.clip_text(false)
                     //.min_size([1000., 1000.].into())
                     .desired_width(1000.0)
