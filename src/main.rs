@@ -5,7 +5,7 @@ use log::{trace, Level, LevelFilter};
 use opcode_parser::parse_opcode_file;
 use simplelog::{Color, ColorChoice, Config, ConfigBuilder, TermLogger, TerminalMode};
 
-use GBEmu::{bus::Bus, cartridge::Cart, clock::{self, Clock}, cpu::{self, CPU}};
+use GBEmu::{bus::{Bus, InterruptHandlers}, cartridge::Cart, clock::{self, Clock}, cpu::{self, CPU}};
 
 const blargg1: &str = "01-special";
 const blargg3: &str = "03-op sp,hl";
@@ -24,7 +24,7 @@ fn main() {
         .set_level_color(Level::Trace, Some(Color::Black))
         .build();
     TermLogger::init(
-        LevelFilter::Trace,
+        LevelFilter::Warn,
         config,
         TerminalMode::Stdout,
         ColorChoice::Auto,
@@ -37,7 +37,9 @@ fn main() {
     let cart = Cart::load_file(cartridge_path.as_os_str());
     //println!("{:?}", cart);
     println!("{:02X?}", &cart.bytes[0x00..0x10]);
-    let mut bus = Bus::new();
+    //let mut bus = Bus::new(InterruptHandlers::new(None, None, Some(|a| a == 0xDEF9), None));
+    //let mut bus = Bus::new(InterruptHandlers::default().with_read_addr_interrupt(|a| a == 0xDEF9));
+    let mut bus = Bus::new(InterruptHandlers::new());
     bus.load_cartridge(cart);
     println!("{:02X?}", &bus.memory[0x4000..0x4010]);
     println!("init mem: {:02X?}", &bus.memory[0x0100..0x0110]);
@@ -64,7 +66,7 @@ fn main() {
     cpu.c = 0x01;
     cpu.write_hl(0x109);*/
     //let mut clock = Clock::new(clock::ClockMode::Step, &mut cpu);
-    let mut clock = Clock::new(clock::ClockMode::Goto_tick_then_Step(100_000), &mut cpu);
+    let mut clock = Clock::new(clock::ClockMode::Unlimited, &mut cpu);
     clock.start(None, None);
 }
 

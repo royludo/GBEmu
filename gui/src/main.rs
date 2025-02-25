@@ -7,7 +7,7 @@ use log_console::MessageSenderLog;
 use opcode_parser::parse_opcode_file;
 use log::{info, trace, Level, LevelFilter};
 use simplelog::{Color, ColorChoice, CombinedLogger, Config, ConfigBuilder, TermLogger, TerminalMode, WriteLogger};
-use GBEmu::{bus::Bus, cartridge::Cart, clock::{self, Clock}, cpu::{CPUState, MemChunk, CPU}};
+use GBEmu::{bus::{Bus, InterruptHandlers}, cartridge::Cart, clock::{self, Clock}, cpu::{CPUState, MemChunk, CPU}};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -59,7 +59,7 @@ fn main() {
         let cart = Cart::load_file(r"C:\Programmation\Rust\GBEmu\blargg_roms\07-jr,jp,call,ret,rst.gb".to_owned());
         //println!("{:?}", cart);
         println!("{:02X?}", &cart.bytes[0x00..0x10]);
-        let mut bus = Bus::new();
+        let mut bus = Bus::new(InterruptHandlers::new());
         bus.load_cartridge(cart);
         println!("{:02X?}", &bus.memory[0x4000..0x4010]);
         println!("init mem: {:02X?}", &bus.memory[0x0100..0x0110]);
@@ -83,7 +83,7 @@ fn main() {
         cpu.write_hl(0x109);*/
         
         //let mut clock = Clock::new(clock::ClockMode::MessagePassingStep, &mut cpu);
-        let mut clock = Clock::new(clock::ClockMode::Break_on_PCaddr_then_MsgPassStep(0xC652), &mut cpu);
+        let mut clock = Clock::new(clock::ClockMode::MessagePassingStep, &mut cpu);
         clock.start(Some(sender_cpustate), Some(rx_clocksignal));
     });
 

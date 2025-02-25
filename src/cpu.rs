@@ -2,7 +2,7 @@ use std::{collections::VecDeque, fmt::Display, u16};
 
 use bitfield_struct::bitfield;
 use log::{debug, error, trace};
-use crate::{bus::Bus, cpu_arithmetic::*};
+use crate::{bus::Bus, cpu_arithmetic::*, errors::InterruptSignal};
 use opcode_parser::{Opcode, OpcodeFile};
 
 /*
@@ -287,7 +287,7 @@ impl<'a> CPU<'a> {
 
         let emulation run a fast as possible then sleep for 1/60s (= 1 frame)
      */
-    pub fn do_work(&mut self) {
+    pub fn do_work(&mut self) -> Result<(), InterruptSignal> {
         
         if self.micro_op_queue.is_empty() {
             // previous instruction has been entirely carried out, resolve EI
@@ -300,14 +300,14 @@ impl<'a> CPU<'a> {
 
             trace!("Fetch instructions infos");
 
-            let instr = self.bus.mem_read(self.pc);
+            let instr = self.bus.mem_read(self.pc)?;
 
             if instr == 0xCB && !self.current_is_cb_prefixed {
                 // PREFIX
                 // signal that it is prefix and return early
                 self.current_is_cb_prefixed = true;
                 self.pc += 1;
-                return;
+                return Ok(());
             }
             else {
                 if self.current_is_cb_prefixed {
@@ -353,9 +353,9 @@ impl<'a> CPU<'a> {
 
             //debug!("Micro op queue: {:?}", self.micro_op_queue);
             //debug!("OP result: {:?}", op_result);
-            self.resolve_micro_op_queue();
+            self.resolve_micro_op_queue()?;
             debug!("{}", self);
-            return;
+            return Ok(());
         }
         else {
             /*trace!("Process next micro-op");
@@ -368,25 +368,26 @@ impl<'a> CPU<'a> {
             debug!("{}", self);
 
             return op_result;*/
-            self.resolve_micro_op_queue();
+            self.resolve_micro_op_queue()?;
             debug!("{}", self);
-            return;
+            return Ok(());
         }
     }
 
-    pub fn resolve_micro_op_queue(&mut self) {
+    pub fn resolve_micro_op_queue(&mut self) -> Result<(), InterruptSignal>{
         trace!("Resolve micro-op queue");
         while let Some(micro_op) = self.micro_op_queue.pop_front()  {
             trace!("Tick clock or micro-op: {:?}", micro_op);
             match micro_op {
-                MicroOp::TickClock => return,
+                MicroOp::TickClock => return Ok(()),
                 MicroOp::Itik => {
                     self.pc += 1;
-                    return;
+                    return Ok(());
                 },
-                m => self.resolve_micro_op(m),
+                m => self.resolve_micro_op(m)?,
             }
         }
+        Ok(())
     }
 
     pub fn process_unprefixed_instr(&mut self, instr: u8, opcode_info: &Opcode) -> Vec<MicroOp> {
@@ -1112,19 +1113,24 @@ impl<'a> CPU<'a> {
     }
 
 
-    pub fn resolve_micro_op(&mut self, micro_op: MicroOp) {
+    pub fn resolve_micro_op(&mut self, micro_op: MicroOp) -> Result<(), InterruptSignal> {
         match micro_op {
 
             MicroOp::TickClock | MicroOp::Itik => panic!("TickClock or Itik not allowed here, should be resolved up in function chain."),
-            MicroOp::IncrPC => self.pc += 1,
+            MicroOp::IncrPC => {
+                self.pc += 1;
+                Ok(())
+            }
             MicroOp::ClearInternalBuffer => {
                 self.instr_additional_bytes.clear();
+                Ok(())
             },
 
             MicroOp::ReadFromHLPointerIntoR8(reg) => {
                 let addr = self.read_hl();
-                let val = self.bus.mem_read(addr);
+                let val = self.bus.mem_read(addr)?;
                 let _ = self.write_to_r8(reg, val); // has to be InstantWrite
+                Ok(())
             },
             MicroOp::WriteToHLPointerFromR8(reg) => {
                 let addr = self.read_hl();
@@ -1132,22 +1138,24 @@ impl<'a> CPU<'a> {
                     MicroOpR8Read::InstantRead(v) => v,
                     _ => panic!("Should only be InstantRead"),
                 };
-                self.bus.mem_write(addr, val);
+                self.bus.mem_write(addr, val)
             },
             MicroOp::ReadByteIntoNonHLR8(reg) => {
                 match reg {
-                    0 => self.b = self.bus.mem_read(self.pc),
-                    1 => self.c = self.bus.mem_read(self.pc),
-                    2 => self.d = self.bus.mem_read(self.pc),
-                    3 => self.e = self.bus.mem_read(self.pc),
-                    4 => self.h = self.bus.mem_read(self.pc),
-                    5 => self.l = self.bus.mem_read(self.pc),
-                    7 => self.a = self.bus.mem_read(self.pc),
+                    0 => self.b = self.bus.mem_read(self.pc)?,
+                    1 => self.c = self.bus.mem_read(self.pc)?,
+                    2 => self.d = self.bus.mem_read(self.pc)?,
+                    3 => self.e = self.bus.mem_read(self.pc)?,
+                    4 => self.h = self.bus.mem_read(self.pc)?,
+                    5 => self.l = self.bus.mem_read(self.pc)?,
+                    7 => self.a = self.bus.mem_read(self.pc)?,
                     _ => panic!("wrong register number, [HL] not possible here"),
                 };
+                Ok(())
             },
             MicroOp::BufferCurrentByte => {
-                self.instr_additional_bytes.push(self.bus.mem_read(self.pc));
+                self.instr_additional_bytes.push(self.bus.mem_read(self.pc)?);
+                Ok(())
             },
             /*MicroOp::BufferCurrentByteAndIncrPC => {
                 self.instr_additional_bytes.push(self.bus.mem_read(self.pc));
@@ -1158,7 +1166,7 @@ impl<'a> CPU<'a> {
                 if self.instr_additional_bytes.len() != 1 {
                     panic!("Length of cpu byte buffer is {} and not 1, undefined behavior", self.instr_additional_bytes.len());
                 }
-                self.bus.mem_write(addr, self.instr_additional_bytes.pop().unwrap());
+                self.bus.mem_write(addr, self.instr_additional_bytes.pop().unwrap())
             },
             /*MicroOp::AddHLPointerToA => {
                 let addr = self.read_hl();
@@ -1168,29 +1176,34 @@ impl<'a> CPU<'a> {
             },*/
             MicroOp::ReadFromHLPointerAndDoSomething(func) => {
                 let addr = self.read_hl();
-                let val = self.bus.mem_read(addr);
+                let val = self.bus.mem_read(addr)?;
                 func(self, val);
+                Ok(())
             },
             MicroOp::ReadNextByteAndDoSomething(func) => {
-                let val = self.bus.mem_read(self.pc);
+                let val = self.bus.mem_read(self.pc)?;
                 func(self, val);
+                Ok(())
             },
             MicroOp::ReadFromHLPointerAndDoSomethingIntoBuffer(func) => {
                 let addr = self.read_hl();
-                let val = self.bus.mem_read(addr);
+                let val = self.bus.mem_read(addr)?;
                 let result_val = func(self, val);
                 self.instr_additional_bytes.push(result_val);
+                Ok(())
             },
             MicroOp::ReadFromHLPointerAndDoBitOps(func, bit_index) => {
                 let addr = self.read_hl();
-                let val = self.bus.mem_read(addr);
+                let val = self.bus.mem_read(addr)?;
                 func(self, val, bit_index);
+                Ok(())
             },
             MicroOp::ReadFromHLPointerAndDoBitOpsIntoBuffer(func, bit_index) => {
                 let addr = self.read_hl();
-                let val = self.bus.mem_read(addr);
+                let val = self.bus.mem_read(addr)?;
                 let result_val = func(self, val, bit_index);
                 self.instr_additional_bytes.push(result_val);
+                Ok(())
             },
             MicroOp::WriteBufferToR16(r16) => {
                 if self.instr_additional_bytes.len() != 2 {
@@ -1200,14 +1213,17 @@ impl<'a> CPU<'a> {
                 let byte1 = self.instr_additional_bytes.pop().unwrap();
                 let byte16 = ((byte2 as u16) << 8) | byte1 as u16;
                 self.write_to_r16(r16, byte16);
+                Ok(())
             },
             MicroOp::WriteRegAToR16Pointer(reg) => {
                 let addr = self.read_from_r16mem(reg);
-                self.bus.mem_write(addr, self.a);
+                self.bus.mem_write(addr, self.a)?;
+                Ok(())
             },
             MicroOp::WriteR16PointerToRegA(reg) => {
                 let addr = self.read_from_r16mem(reg);
-                self.a = self.bus.mem_read(addr);
+                self.a = self.bus.mem_read(addr)?;
+                Ok(())
             },
             MicroOp::WriteSPByteToBufferAsAddr(byte_part) => {
                 if self.instr_additional_bytes.len() != 2 {
@@ -1224,7 +1240,7 @@ impl<'a> CPU<'a> {
                     // high part
                     (self.sp >> 8) as u8
                 };
-                self.bus.mem_write(addr, byte);
+                self.bus.mem_write(addr, byte)
             },
             MicroOp::JumpAtBuffered8bitOffset => {
                 if self.instr_additional_bytes.len() != 1 {
@@ -1237,6 +1253,7 @@ impl<'a> CPU<'a> {
                 let offset = self.instr_additional_bytes[0] as i8 as i16 + 1;
                 trace!("jump offset {:#04X} {:#010b} {}", offset, offset, offset);
                 self.pc = self.pc.checked_add_signed(offset).unwrap();
+                Ok(())
             },
             MicroOp::EvaluateConditionAndMakeJumpType(cond, jump_type) => {
                 // evaluate
@@ -1264,6 +1281,7 @@ impl<'a> CPU<'a> {
                     self.micro_op_queue.push_back(MicroOp::ClearInternalBuffer);
                     self.micro_op_queue.push_back(MicroOp::Itik);
                 }
+                Ok(())
             },
             MicroOp::JumpAtBuffered16bitAddr => {
                 if self.instr_additional_bytes.len() != 2 {
@@ -1272,51 +1290,57 @@ impl<'a> CPU<'a> {
                 let addr = ((self.instr_additional_bytes[1] as u16) << 8) + self.instr_additional_bytes[0] as u16;
                 trace!("jump to address {:#06X}", addr);
                 self.pc = addr;
+                Ok(())
             },
             MicroOp::DecSP => {
                 self.sp = self.sp.wrapping_sub(1);
+                Ok(())
             },
             MicroOp::IncSP => {
                 self.sp = self.sp.wrapping_add(1);
+                Ok(())
             },
             MicroOp::CopyR8toSPAddr(r8) => {
                 let val = match self.read_from_r8(r8) {
                     MicroOpR8Read::InstantRead(val) => val,
                     MicroOpR8Read::ReadFromHL => panic!("should not be reading from HL here"),
                 };
-                self.bus.mem_write(self.sp, val);
+                self.bus.mem_write(self.sp, val)
             },
             MicroOp::CopySPAddrToR8(r8) => {
-                let val = self.bus.mem_read(self.sp);
+                let val = self.bus.mem_read(self.sp)?;
                 self.write_to_r8(r8, val);
+                Ok(())
             },
             MicroOp::CopyRegFtoSPAddr => {
                 let val = self.f.into_bits() & 0xF0;
-                self.bus.mem_write(self.sp, val);
+                self.bus.mem_write(self.sp, val)
             },
             MicroOp::CopySPAddrToRegF => {
-                let val = self.bus.mem_read(self.sp);
+                let val = self.bus.mem_read(self.sp)?;
                 self.f.set_z(val & 0b1000_0000 == 0b1000_0000);
                 self.f.set_n(val & 0b0100_0000 == 0b0100_0000);
                 self.f.set_h(val & 0b0010_0000 == 0b0010_0000);
                 self.f.set_c(val & 0b0001_0000 == 0b0001_0000);
+                Ok(())
             },
             MicroOp::CopyCurrentPCAddrPartToSPAddr(byte_part) => {
                 if byte_part == 0 {
                     let byte = (self.pc & 0x00FF) as u8 ;
-                    self.bus.mem_write(self.sp, byte);
+                    self.bus.mem_write(self.sp, byte)
                 }
                 else if byte_part == 1 {
                     let byte = ((self.pc & 0xFF00) >> 8) as u8 ;
-                    self.bus.mem_write(self.sp, byte);
+                    self.bus.mem_write(self.sp, byte)
                 }
                 else {
                     panic!("byte_part should be 0 or 1, not {}", byte_part);
                 }
             },
             MicroOp::CopySPAddrToBuffer16BytePart => {
-                let byte = self.bus.mem_read(self.sp);
+                let byte = self.bus.mem_read(self.sp)?;
                 self.instr_additional_bytes.push(byte);
+                Ok(())
             },
             MicroOp::EvaluateConditionAndMakeCall(cond) => {
                 /* evaluate
@@ -1354,6 +1378,7 @@ impl<'a> CPU<'a> {
                     self.micro_op_queue.push_back(MicroOp::ClearInternalBuffer);
                     self.micro_op_queue.push_back(MicroOp::Itik);
                 }
+                Ok(())
             },
             MicroOp::EvaluateConditionAndMakeReturn(cond) => {
                 trace!("Microop evaluate before return with cond: {:?} f: {}", cond, self.f);
@@ -1374,45 +1399,50 @@ impl<'a> CPU<'a> {
                 else {
                     self.micro_op_queue.push_back(MicroOp::Itik);
                 }
+                Ok(())
             },
             MicroOp::WriteAToCptrHi => {
                 let addr = 0xFF00 | self.c as u16;
-                self.bus.mem_write(addr, self.a);
+                self.bus.mem_write(addr, self.a)
             },
             MicroOp::WriteCptrHiToA =>{
                 let addr = 0xFF00 | self.c as u16;
-                self.a = self.bus.mem_read(addr);
+                self.a = self.bus.mem_read(addr)?;
+                Ok(())
             },
             MicroOp::WriteAToBufferAsPtrHi => {
                 if self.instr_additional_bytes.len() != 1 {
                     panic!("Length of cpu byte buffer is {} and not 1, undefined behavior", self.instr_additional_bytes.len());
                 }
                 let addr = 0xFF00 | self.instr_additional_bytes[0] as u16;
-                self.bus.mem_write(addr, self.a);
+                self.bus.mem_write(addr, self.a)
             },
             MicroOp::WriteBufferAsPtrHiToA => {
                 if self.instr_additional_bytes.len() != 1 {
                     panic!("Length of cpu byte buffer is {} and not 1, undefined behavior", self.instr_additional_bytes.len());
                 }
                 let addr = 0xFF00 | self.instr_additional_bytes[0] as u16;
-                self.a = self.bus.mem_read(addr);
+                self.a = self.bus.mem_read(addr)?;
+                Ok(())
             },
             MicroOp::WriteBuffer16PtrToA => {
                 if self.instr_additional_bytes.len() != 2 {
                     panic!("Length of cpu byte buffer is {} and not 2, undefined behavior", self.instr_additional_bytes.len());
                 }
                 let addr = ((self.instr_additional_bytes[1] as u16) << 8)  | self.instr_additional_bytes[0] as u16;
-                self.a = self.bus.mem_read(addr);
+                self.a = self.bus.mem_read(addr)?;
+                Ok(())
             },
             MicroOp::WriteAtoBuffer16Ptr => {
                 if self.instr_additional_bytes.len() != 2 {
                     panic!("Length of cpu byte buffer is {} and not 2, undefined behavior", self.instr_additional_bytes.len());
                 }
                 let addr = ((self.instr_additional_bytes[1] as u16) << 8)  | self.instr_additional_bytes[0] as u16;
-                self.bus.mem_write(addr, self.a);
+                self.bus.mem_write(addr, self.a)
             },
             MicroOp::CopyHLtoSP => {
                 self.sp = self.read_hl();
+                Ok(())
             },
             MicroOp::AddBufferAsE8toSP => {
                 if self.instr_additional_bytes.len() != 1 {
@@ -1420,6 +1450,7 @@ impl<'a> CPU<'a> {
                 }
                 let result = perform_ADD_signed_to_SP(self, self.instr_additional_bytes[0] as i8);
                 self.sp = result;
+                Ok(())
             },
             MicroOp::CopyBufferAsE8PlusSPtoHL => {
                 if self.instr_additional_bytes.len() != 1 {
@@ -1427,6 +1458,7 @@ impl<'a> CPU<'a> {
                 }
                 let result = perform_ADD_signed_to_SP(self, self.instr_additional_bytes[0] as i8);
                 self.write_hl(result);
+                Ok(())
             },
         }
     }
@@ -1721,6 +1753,8 @@ impl CPUState {
 mod tests {
     use opcode_parser::parse_opcode_file;
 
+    use crate::bus::InterruptHandlers;
+
     use super::*;
 
    
@@ -1730,7 +1764,7 @@ mod tests {
     }
 
     fn setup<'a>() -> TestContext {
-        let bus = Bus::new();
+        let bus = Bus::new(InterruptHandlers::new());
         let opcode_file = parse_opcode_file("opcodes.json");
         TestContext {
             bus,

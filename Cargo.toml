@@ -9,6 +9,8 @@ opcode_parser = { path = "./opcode_parser" }
 log = "0.4.25"
 simplelog = "0.12.2"
 
+thiserror = "2.0.11"
+
 [package]
 name = "GBEmu"
 version = "0.1.0"
@@ -22,4 +24,6 @@ opcode_parser.workspace = true
 
 log.workspace = true
 simplelog.workspace = true
+thiserror.workspace = true
+
 

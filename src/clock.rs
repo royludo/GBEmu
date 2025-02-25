@@ -1,8 +1,8 @@
 use std::{io::{stdin, stdout, Read, Write}, sync::mpsc::{Receiver, SyncSender}, thread, time};
 
-use log::{debug, error, trace};
+use log::{debug, error, info, trace, warn};
 
-use crate::cpu::{CPUState, CPU};
+use crate::{cpu::{CPUState, CPU}, errors::InterruptSignal};
 
 
 
@@ -33,65 +33,98 @@ impl<'a> Clock<'a> {
         match self.mode {
             ClockMode::Step => {
                 loop {
-                    self.tick();
+                    if let Err(interrupt) = self.tick() {
+                        self._print_interrupt_log(interrupt);
+                        return;
+                    }
                     pause();
                 }
             },
             ClockMode::Stop_at(tick_number) => {
                 while self.tick_count < tick_number {
-                    self.tick();
+                    if let Err(interrupt) = self.tick() {
+                        self._print_interrupt_log(interrupt);
+                        return;
+                    }
                 }
             },
             ClockMode::Goto_tick_then_Step(tick_number) => {
                 while self.tick_count < tick_number {
-                    self.tick();
+                    if let Err(interrupt) = self.tick() {
+                        self._print_interrupt_log(interrupt);
+                        return;
+                    }
                 }
                 loop {
-                    self.tick();
+                    if let Err(interrupt) = self.tick() {
+                        self._print_interrupt_log(interrupt);
+                        return;
+                    }
                     pause();
                 }
             },
             ClockMode::Continuous(tick_per_second) => {
                 let time_interval = time::Duration::from_secs_f64(1.0 / tick_per_second as f64);
                 loop {
-                    self.tick();
+                    if let Err(interrupt) = self.tick() {
+                        self._print_interrupt_log(interrupt);
+                        return;
+                    }
                     thread::sleep(time_interval)
                 }
             },
             ClockMode::Unlimited => {
                 loop {
-                    self.tick();
+                    if let Err(interrupt) = self.tick() {
+                        self._print_interrupt_log(interrupt);
+                        return;
+                    }
                 }
             }
             ClockMode::MessagePassingStep => {
                 let tx = tx.unwrap();
                 let rx = rx.unwrap();
                 loop {
-                    self.tick_mpsc(&tx, &rx);
+                    if let Err(interrupt) = self.tick_mpsc(&tx, &rx) {
+                        self._print_interrupt_log(interrupt);
+                        return;
+                    }
                     //pause();
                 }
             },
             ClockMode::Goto_tick_then_MsgPassStep(tick_number) => {
                 while self.tick_count < tick_number {
-                    self.tick();
+                    if let Err(interrupt) = self.tick() {
+                        self._print_interrupt_log(interrupt);
+                        return;
+                    }
                 }
                 
                 let tx = tx.unwrap();
                 let rx = rx.unwrap();
                 loop {
-                    self.tick_mpsc(&tx, &rx);
+                    if let Err(interrupt) = self.tick_mpsc(&tx, &rx) {
+                        self._print_interrupt_log(interrupt);
+                        return;
+                    }
                     //pause();
                 }
             },
             ClockMode::Break_on_PCaddr_then_MsgPassStep(addr) => {
                 while self.cpu.pc != addr {
-                    self.tick();
+                    if let Err(interrupt) = self.tick() {
+                        self._print_interrupt_log(interrupt);
+                        return;
+                    }
                 }
                 
                 let tx = tx.unwrap();
                 let rx = rx.unwrap();
                 loop {
-                    self.tick_mpsc(&tx, &rx);
+                    if let Err(interrupt) = self.tick_mpsc(&tx, &rx) {
+                        self._print_interrupt_log(interrupt);
+                        return;
+                    }
                     //pause();
                 }
             },
@@ -100,11 +133,11 @@ impl<'a> Clock<'a> {
         }
     }
 
-    pub fn tick(&mut self) {
+    pub fn tick(&mut self) -> Result<(), InterruptSignal> {
         debug!("Tick clock {}", self.tick_count);
         //self.cpu.tick();
         //let op_result = self.cpu.do_work();
-        self.cpu.do_work();
+        self.cpu.do_work()?;
 
         // update cpu state accordingly
         /*self.cpu.pc += op_result.incr_pc as u16;
@@ -112,11 +145,11 @@ impl<'a> Clock<'a> {
             self.cpu.micro_op_queue.push_back(op);
         }*/
 
-        let sc = self.cpu.bus.mem_read(0xFF02);
+        let sc = self.cpu.bus.mem_read(0xFF02)?;
         if sc == 0x81 {
-            let sb = self.cpu.bus.mem_read(0xFF01);
+            let sb = self.cpu.bus.mem_read(0xFF01)?;
             print!("{}", sb as char);
-            self.cpu.bus.mem_write(0xFF02, 0x00);
+            self.cpu.bus.mem_write(0xFF02, 0x00)?;
         }
 
         /*if self.tick_count % 10_000_000 == 0 {
@@ -135,18 +168,26 @@ impl<'a> Clock<'a> {
         // update tick accordingly
         //self.tick_count += op_result.incr_cycle as u64;
         self.tick_count += 4;
+        Ok(())
     }
 
-    pub fn tick_mpsc(&mut self, tx: &SyncSender<CPUState>, rx: &Receiver<u16>) {
+    pub fn tick_mpsc(&mut self, tx: &SyncSender<CPUState>, rx: &Receiver<u16>) -> Result<(), InterruptSignal> {
         let add_addr_watched= rx.recv().unwrap();
         debug!("Tick clock {}", self.tick_count);
-        self.cpu.do_work();
+        self.cpu.do_work()?;
         let cpu_state = CPUState::from_cpu(&self.cpu, add_addr_watched);
         tx.send(cpu_state);
 
         debug!("End of tick clock {}", self.tick_count);
         trace!("=========================================================");
         self.tick_count += 4;  
+        Ok(())
+    }
+
+    fn _print_interrupt_log(&self, interrupt: InterruptSignal) {
+        error!("Triggered interrupt: {}", interrupt);
+        error!("Tick count: {}", self.tick_count);
+        error!("CPU: {}", self.cpu);
     }
 }
 

@@ -260,7 +260,7 @@ pub fn perform_ADD_signed_to_SP(cpu: &mut CPU, val: i8) -> u16 {
 
 #[cfg(test)]
 mod tests {
-    use crate::bus::Bus;
+    use crate::bus::{Bus, InterruptHandlers};
     use opcode_parser::{parse_opcode_file, OpcodeFile};
 
     use super::*;
@@ -272,7 +272,7 @@ mod tests {
     }
 
     fn setup<'a>() -> TestContext {
-        let bus = Bus::new();
+        let bus = Bus::new(InterruptHandlers::new());
         let opcode_file = parse_opcode_file("opcodes.json");
         TestContext {
             bus,
