@@ -27,13 +27,13 @@ fn main() {
         .build();
     CombinedLogger::init(vec![
         TermLogger::new(
-            LevelFilter::Error,
+            LevelFilter::Trace,
             config.clone(),
             TerminalMode::Stdout,
             ColorChoice::Auto,
         ),
         WriteLogger::new(
-            LevelFilter::Error,
+            LevelFilter::Trace,
             config,
             logconsole)
         

@@ -24,7 +24,7 @@ fn main() {
         .set_level_color(Level::Trace, Some(Color::Black))
         .build();
     TermLogger::init(
-        LevelFilter::Warn,
+        LevelFilter::Trace,
         config,
         TerminalMode::Stdout,
         ColorChoice::Auto,

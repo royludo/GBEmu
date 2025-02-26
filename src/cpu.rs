@@ -218,8 +218,8 @@ impl<'a> Display for CPU<'a> {
 
 impl<'a> CPU<'a> {
     pub fn new(bus: &'a mut Bus, opcode_file: &'a OpcodeFile) -> Self {
-        return CPU {
-            a: 0x01, f: Freg::from_bits(0xB0),
+        let mut cpu = CPU {
+            a: 0x01, f: Freg::from_bits(0x00), // F has to be overwritten during boot
             b: 0x00, c: 0x13,
             d: 0, e: 0xD8,
             h: 0x01, l: 0x4D,
@@ -236,6 +236,24 @@ impl<'a> CPU<'a> {
             current_is_cb_prefixed: false,
             ei_after_next_instr: false,
         };
+
+        // BOOT
+        // see https://gbdev.io/pandocs/Power_Up_Sequence.html#cpu-registers
+        trace!("Start BOOT");
+        let header_checksum = cpu.bus.mem_read(0x014D).unwrap();
+        cpu.f.set_z(true);
+        cpu.f.set_n(false);
+        if header_checksum == 0 {
+            cpu.f.set_h(false);
+            cpu.f.set_c(false);
+        }
+        else {
+            cpu.f.set_h(true);
+            cpu.f.set_c(true);
+        }
+        trace!("End BOOT");
+
+        return cpu;
     }
 
     pub fn read_af(&self) -> u16 {
