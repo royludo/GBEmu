@@ -145,12 +145,13 @@ impl<'a> Clock<'a> {
             self.cpu.micro_op_queue.push_back(op);
         }*/
 
-        let sc = self.cpu.bus.mem_read(0xFF02)?;
+        // needed to intercept blargg test output
+        /*let sc = self.cpu.bus.mem_read(0xFF02)?;
         if sc == 0x81 {
             let sb = self.cpu.bus.mem_read(0xFF01)?;
             print!("{}", sb as char);
             self.cpu.bus.mem_write(0xFF02, 0x00)?;
-        }
+        }*/
 
         /*if self.tick_count % 10_000_000 == 0 {
             println!("{}", self.cpu);

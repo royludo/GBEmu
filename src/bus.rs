@@ -31,6 +31,12 @@ impl Bus {
     }
 
     pub fn mem_read(&self, addr: u16) -> Result<u8, InterruptSignal> {
+        // needed to compare with blargg dump
+        /*let byte_read = if addr == 0xFF44 {
+            0x90
+        } else {
+            self.memory[addr as usize]
+        };*/
         let byte_read = self.memory[addr as usize];
         debug!("Reading bus at {:#06X}: {:#04X}", addr, byte_read);
         if let Some(handler) = self.interrupt_handlers.read_addr_interrupt {

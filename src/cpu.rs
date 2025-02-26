@@ -219,10 +219,10 @@ impl<'a> Display for CPU<'a> {
 impl<'a> CPU<'a> {
     pub fn new(bus: &'a mut Bus, opcode_file: &'a OpcodeFile) -> Self {
         return CPU {
-            a: 0x01, f: Freg::default(),
-            b: 0xFF, c: 0x13,
-            d: 0, e: 0xC1,
-            h: 0x84, l: 0x03,
+            a: 0x01, f: Freg::from_bits(0xB0),
+            b: 0x00, c: 0x13,
+            d: 0, e: 0xD8,
+            h: 0x01, l: 0x4D,
             sp: 0xFFFE,
             pc: 0x0100,
             ime: false,
@@ -305,6 +305,7 @@ impl<'a> CPU<'a> {
             if instr == 0xCB && !self.current_is_cb_prefixed {
                 // PREFIX
                 // signal that it is prefix and return early
+                //println!("{}", self.single_line_display());
                 self.current_is_cb_prefixed = true;
                 self.pc += 1;
                 return Ok(());
@@ -315,6 +316,7 @@ impl<'a> CPU<'a> {
                     self.current_is_cb_prefixed = false;
                 }
                 else {  
+                    //println!("{}", self.single_line_display());
                     self.current_instr = CurrentInstruction::Unprefixed(instr);
                 }
             }
@@ -1647,6 +1649,29 @@ impl<'a> CPU<'a> {
                 ];
             },
         }
+    }
+
+    /*
+        allow comparison with blargg test roms instructions dumps
+     */
+    pub fn single_line_display(&self) -> String {
+        format!("A: {:02X} F: {:02X} B: {:02X} C: {:02X} D: {:02X} E: {:02X} H: {:02X} L: {:02X} SP: {:04X} PC: 00:{:04X} ({:02X} {:02X} {:02X} {:02X})",
+            self.a,
+            self.f.into_bits(),
+            self.b,
+            self.c,
+            self.d,
+            self.e,
+            self.h,
+            self.l,
+            self.sp,
+            self.pc,
+            self.bus.memory[self.pc as usize],
+            self.bus.memory[self.pc as usize + 1],
+            self.bus.memory[self.pc as usize + 2],
+            self.bus.memory[self.pc as usize + 3],
+
+        )
     }
 
 
