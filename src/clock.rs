@@ -2,7 +2,7 @@ use std::{io::{stdin, stdout, Read, Write}, sync::mpsc::{Receiver, SyncSender}, 
 
 use log::{debug, error, info, trace, warn};
 
-use crate::{cpu::{CPUState, CPU}, errors::InterruptSignal};
+use crate::{cpu::CPU, errors::InterruptSignal, states::{CPUState, GameBoyState, VRamState}};
 
 
 
@@ -29,7 +29,7 @@ impl<'a> Clock<'a> {
         return Clock{tick_count: 0, mode, cpu: cpu};
     }
 
-    pub fn start(&mut self, tx: Option<SyncSender<CPUState>>, rx: Option<Receiver<u16>>) {
+    pub fn start(&mut self, tx: Option<SyncSender<GameBoyState>>, rx: Option<Receiver<u16>>) {
         match self.mode {
             ClockMode::Step => {
                 loop {
@@ -172,12 +172,14 @@ impl<'a> Clock<'a> {
         Ok(())
     }
 
-    pub fn tick_mpsc(&mut self, tx: &SyncSender<CPUState>, rx: &Receiver<u16>) -> Result<(), InterruptSignal> {
+    pub fn tick_mpsc(&mut self, tx: &SyncSender<GameBoyState>, rx: &Receiver<u16>) -> Result<(), InterruptSignal> {
         let add_addr_watched= rx.recv().unwrap();
         debug!("Tick clock {}", self.tick_count);
         self.cpu.do_work()?;
         let cpu_state = CPUState::from_cpu(&self.cpu, add_addr_watched);
-        tx.send(cpu_state);
+        let vram_state = VRamState::from_bus(self.cpu.bus);
+        let gameboy_state = GameBoyState::new(cpu_state, vram_state);
+        tx.send(gameboy_state);
 
         debug!("End of tick clock {}", self.tick_count);
         trace!("=========================================================");

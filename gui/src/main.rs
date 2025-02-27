@@ -1,13 +1,13 @@
-use std::{collections::VecDeque, f32, io::LineWriter, sync::mpsc::{self, Receiver, SyncSender}, thread};
+use std::{collections::VecDeque, f32, io::LineWriter, ops::BitAnd, sync::{mpsc::{self, Receiver, SyncSender}, Arc}, thread};
 
 use eframe::egui;
-use egui::{vec2, Color32, FontDefinitions, FontFamily, FontId, Key, Label, Layout, Margin, Pos2, Rect, RichText, Stroke, Ui, Vec2, WidgetText};
+use egui::{epaint::TextureManager, load::SizedTexture, vec2, Color32, ColorImage, FontDefinitions, FontFamily, FontId, Image, ImageData, ImageSource, Key, Label, Layout, Margin, Pos2, Rect, RichText, Stroke, TextBuffer, TextureFilter, TextureOptions, Ui, Vec2, WidgetText};
 use egui_file::FileDialog;
 use log_console::MessageSenderLog;
 use opcode_parser::parse_opcode_file;
-use log::{info, trace, Level, LevelFilter};
+use log::{error, info, trace, Level, LevelFilter};
 use simplelog::{Color, ColorChoice, CombinedLogger, Config, ConfigBuilder, TermLogger, TerminalMode, WriteLogger};
-use GBEmu::{bus::{Bus, InterruptHandlers}, cartridge::Cart, clock::{self, Clock}, cpu::{CPUState, MemChunk, CPU}};
+use GBEmu::{bus::{Bus, InterruptHandlers}, cartridge::Cart, clock::{self, Clock}, cpu::CPU, states::{GameBoyState, MemChunk}};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -45,9 +45,14 @@ fn main() {
         ColorChoice::Auto,
     ).unwrap();*/
 
+    let mut test_img_bytes = [100u8; 64*3];
+    test_img_bytes[101] = 255;
+    let color_img = ColorImage::from_rgb([8, 8], &test_img_bytes);
+    let img_data = ImageData::Color(Arc::new(color_img));
+
     
 
-    let (sender_cpustate,rx_cpustate) = mpsc::sync_channel::<CPUState>(0);
+    let (sender_cpustate,rx_cpustate) = mpsc::sync_channel::<GameBoyState>(0);
     let (sender_clocksignal,rx_clocksignal) = mpsc::sync_channel::<u16>(0);
     
 
@@ -55,8 +60,8 @@ fn main() {
     //clock.start(Some(sender_cpustate), Some(rx_clocksignal));
     let handler = thread::spawn(move || {
 
-        //let cart = Cart::load_file("C:\\Jeux\\emulation\\GB\\Tetris (World) (Rev 1).gb".to_owned());
-        let cart = Cart::load_file(r"C:\Programmation\Rust\GBEmu\blargg_roms\07-jr,jp,call,ret,rst.gb".to_owned());
+        let cart = Cart::load_file("C:\\Jeux\\emulation\\GB\\Tetris (World) (Rev 1).gb".to_owned());
+        //let cart = Cart::load_file(r"C:\Programmation\Rust\GBEmu\blargg_roms\07-jr,jp,call,ret,rst.gb".to_owned());
         //println!("{:?}", cart);
         println!("{:02X?}", &cart.bytes[0x00..0x10]);
         let mut bus = Bus::new(InterruptHandlers::new());
@@ -66,6 +71,7 @@ fn main() {
         //bus.overwrite_from_file(0x0100,"bytecode.gbasm");
         //overwrite_memory(&mut bus);
         println!("after   : {:02X?}", &bus.memory[0x0100..0x0110]);
+        let _ = &bus.memory[0x8000..0x8010].copy_from_slice(&[0x3C, 0x7E, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x7E, 0x5E, 0x7E, 0x0A, 0x7C, 0x56, 0x38, 0x7C]);
 
         let opcode_file = parse_opcode_file("opcodes.json");
 
@@ -99,14 +105,15 @@ fn main() {
             sender_clocksignal, 
             rx_cpustate,
             log_receiver,
+            img_data,
         )))));
 }
 
 struct MyEguiApp {
     sender_clocksignal: SyncSender<u16>,
-    rx_cpustate: Receiver<CPUState>,
+    rx_cpustate: Receiver<GameBoyState>,
 
-    cpu_state: CPUState,
+    gb_state: GameBoyState,
 
     rom_file_path: String,
     rom_file_dialog: Option<FileDialog>,
@@ -118,16 +125,22 @@ struct MyEguiApp {
     log_size: usize, // number of lines to show
 
     additional_addr_watched: String,
+    test_img: ImageData,
 
 }
 
 impl MyEguiApp {
-    fn new(cc: &eframe::CreationContext<'_>, sender_clocksignal: SyncSender<u16>, rx_cpustate: Receiver<CPUState>, log_receiver: Receiver<String>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, 
+        sender_clocksignal: SyncSender<u16>, 
+        rx_cpustate: Receiver<GameBoyState>, 
+        log_receiver: Receiver<String>,
+        test_img: ImageData
+    ) -> Self {
         // Customize egui here with cc.egui_ctx.set_fonts and cc.egui_ctx.set_visuals.
         // Restore app state using cc.storage (requires the "persistence" feature).
         // Use the cc.gl (a glow::Context) to create graphics shaders and buffers that you can use
         // for e.g. egui::PaintCallback.
-        Self{sender_clocksignal, rx_cpustate, cpu_state: CPUState::default(),
+        Self{sender_clocksignal, rx_cpustate, gb_state: GameBoyState::default(),
             rom_file_path: "test1".to_owned(),
             rom_file_dialog: None,
             custom_code_file_path: "test2".to_owned(),
@@ -136,6 +149,7 @@ impl MyEguiApp {
             log_line_buffer: vec![],
             log_size: 500,
             additional_addr_watched: format!("{:04X}", 0xFF00),
+            test_img,
          }
     }
 
@@ -267,7 +281,13 @@ impl eframe::App for MyEguiApp {
                     self.sender_clocksignal.send(
                         u16::from_str_radix( self.additional_addr_watched.as_str(), 16).unwrap()
                     ).unwrap();
-                    self.cpu_state = self.rx_cpustate.recv().unwrap();
+                    self.gb_state = self.rx_cpustate.recv().unwrap();
+                    let vram = &self.gb_state.vram_state;
+                    let rgb_vals = decode_vram_data(&vram.block0[0..16]);
+
+                    let color_img = ColorImage::from_rgb([8, 8], &rgb_vals);
+                    let img_data = ImageData::Color(Arc::new(color_img));
+                    self.test_img = img_data;
                 }
 
                 egui::Grid::new("register_grid").min_col_width(70.).show(ui, |ui| {
@@ -282,7 +302,7 @@ impl eframe::App for MyEguiApp {
                     }
                     
                     ui.label("A");
-                    ui.label(RichText::new(format!("{:#04X}", self.cpu_state.a)).monospace());
+                    ui.label(RichText::new(format!("{:#04X}", self.gb_state.cpu_state.a)).monospace());
                     ui.label("F");
                     ui.vertical_centered(|ui| {
                         ui.horizontal(|ui| {
@@ -292,46 +312,46 @@ impl eframe::App for MyEguiApp {
                             ui.label("C");
                         });
                         ui.horizontal(|ui| {
-                            ui.label(_render_bool(self.cpu_state.f.z()));
-                            ui.label(_render_bool(self.cpu_state.f.n()));
-                            ui.label(_render_bool(self.cpu_state.f.h()));
-                            ui.label(_render_bool(self.cpu_state.f.c()));
+                            ui.label(_render_bool(self.gb_state.cpu_state.f.z()));
+                            ui.label(_render_bool(self.gb_state.cpu_state.f.n()));
+                            ui.label(_render_bool(self.gb_state.cpu_state.f.h()));
+                            ui.label(_render_bool(self.gb_state.cpu_state.f.c()));
                         });
 
                         ui.style_mut().override_font_id = Some(FontId { size: 12. , family: FontFamily::Monospace });
-                        ui.label(RichText::new(format!("{}", self.cpu_state.f)).monospace());
+                        ui.label(RichText::new(format!("{}", self.gb_state.cpu_state.f)).monospace());
                     });
                     
                     ui.end_row();
                     ui.label("B");
-                    ui.label(RichText::new(format!("{:#04X}", self.cpu_state.b)).monospace());
+                    ui.label(RichText::new(format!("{:#04X}", self.gb_state.cpu_state.b)).monospace());
                     ui.label("C");
-                    ui.label(RichText::new(format!("{:#04X}", self.cpu_state.c)).monospace());
+                    ui.label(RichText::new(format!("{:#04X}", self.gb_state.cpu_state.c)).monospace());
                     ui.end_row();
                     ui.label("D");
-                    ui.label(RichText::new(format!("{:#04X}", self.cpu_state.d)).monospace());
+                    ui.label(RichText::new(format!("{:#04X}", self.gb_state.cpu_state.d)).monospace());
                     ui.label("E");
-                    ui.label(RichText::new(format!("{:#04X}", self.cpu_state.e)).monospace());
+                    ui.label(RichText::new(format!("{:#04X}", self.gb_state.cpu_state.e)).monospace());
                     ui.end_row();
                     ui.label("H");
-                    ui.label(RichText::new(format!("{:#04X}", self.cpu_state.h)).monospace());
+                    ui.label(RichText::new(format!("{:#04X}", self.gb_state.cpu_state.h)).monospace());
                     ui.label("L");
-                    ui.label(RichText::new(format!("{:#04X}", self.cpu_state.l)).monospace());
+                    ui.label(RichText::new(format!("{:#04X}", self.gb_state.cpu_state.l)).monospace());
                     ui.end_row();
                     ui.label("SP");
-                    ui.label(RichText::new(format!("{:#06X}", self.cpu_state.sp)).monospace());
+                    ui.label(RichText::new(format!("{:#06X}", self.gb_state.cpu_state.sp)).monospace());
                     ui.label("PC");
-                    ui.label(RichText::new(format!("{:#06X}", self.cpu_state.pc)).monospace());
+                    ui.label(RichText::new(format!("{:#06X}", self.gb_state.cpu_state.pc)).monospace());
                     ui.end_row();
                     ui.label("IME");
-                    ui.label(_render_bool(self.cpu_state.ime));
+                    ui.label(_render_bool(self.gb_state.cpu_state.ime));
                     ui.end_row();
 
                     //ui.style_mut().override_font_id = Some(FontId { size: 12. , family: FontFamily::Monospace });
 
                     ui.label("Intern.\nbuf.");
                     ui.label(RichText::new(format!("{}", 
-                        self.cpu_state.buffer.iter()
+                        self.gb_state.cpu_state.buffer.iter()
                             .enumerate()
                             .map(|(i, element)| format!("{}: {:#04X}", i, element) )
                             .collect::<Vec<String>>()
@@ -339,7 +359,7 @@ impl eframe::App for MyEguiApp {
                         ).monospace());
 
                     ui.label("Current\ninstr");
-                    ui.label(RichText::new(match self.cpu_state.current_instr {
+                    ui.label(RichText::new(match self.gb_state.cpu_state.current_instr {
                         GBEmu::cpu::CurrentInstruction::Unprefixed(v) => format!("{:#04X}", v),
                         GBEmu::cpu::CurrentInstruction::CBPrefixed(v) => format!("CB-{:#04X}", v),
                     }));
@@ -351,17 +371,17 @@ impl eframe::App for MyEguiApp {
                 // memory
                 ui.add_space(5.);
                 ui.label("PC addr area");
-                Self::memchunk_widget(ui, "pc_mem_grid", &self.cpu_state.pc_surrounding_mem);  
+                Self::memchunk_widget(ui, "pc_mem_grid", &self.gb_state.cpu_state.pc_surrounding_mem);  
                 ui.add_space(5.);  
                 ui.label("SP addr area");
-                Self::memchunk_widget(ui, "sp_mem_grid", &self.cpu_state.sp_surrounding_mem);   
+                Self::memchunk_widget(ui, "sp_mem_grid", &self.gb_state.cpu_state.sp_surrounding_mem);   
 
                 ui.add_space(5.);
                 ui.horizontal(|ui| {
                     ui.label("Watch address: ");
                     ui.add(egui::TextEdit::singleline(&mut self.additional_addr_watched));
                 });
-                Self::memchunk_widget(ui, "additional_mem_grid", &self.cpu_state.add_addr_surrounding_mem);              
+                Self::memchunk_widget(ui, "additional_mem_grid", &self.gb_state.cpu_state.add_addr_surrounding_mem);              
 
 
             });
@@ -385,6 +405,22 @@ impl eframe::App for MyEguiApp {
             });
         });
 
+        egui::SidePanel::right("graphics_panel").min_width(300.).show(ctx, |ui| {
+            //ui.add(egui::Image::from_texture());
+            //let color_img = ColorImage::example();
+
+            //let actual_img = ColorImage::from_rgba_premultiplied([2, 1], &[0, 255, 0, 60, 1, 0, 0, 120]);
+            //ui.label(format!("{:?}", actual_img.pixels));
+
+            
+            //ctx.tex_manager().read().alloc("test".to_owned(), img_data, TextureOptions::default());
+            let mut tex_options = TextureOptions::default();
+            tex_options.magnification = TextureFilter::Nearest;
+            let tex_handle = ctx.load_texture("test", self.test_img.clone(), tex_options);
+            let img_src = ImageSource::Texture(SizedTexture::from_handle(&tex_handle));
+            ui.add(Image::new(img_src).fit_to_exact_size([32., 32.].into()));
+
+        });
 
 
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -404,4 +440,37 @@ impl eframe::App for MyEguiApp {
         
        });
    }
+}
+
+fn decode_vram_data(tile_data: &[u8]) -> [u8; 64*3] {
+    if tile_data.len() != 16 {
+        error!("Tile data len not matching 16");
+    }
+
+    let palette = [0, 80, 160, 240];
+
+    let mut rgb_index = 0;
+    let mut result = [0u8; 64*3];
+    for i in (0..16).step_by(2) {
+        let mut lo = tile_data[i];
+        let mut hi = tile_data[i+1];
+
+        for _ in 0..8 {
+            // get leftmost bit
+            let lo_shift = (lo & 0b1000_0000).rotate_left(1);
+            let hi_shift = (hi & 0b1000_0000).rotate_left(1) << 1;
+            let combined = hi_shift | lo_shift; // is between 0-3
+
+            let color = palette[combined as usize];
+            result[rgb_index] = color;
+            result[rgb_index+1] = color;
+            result[rgb_index+2] = color;
+
+            rgb_index += 3;
+            lo = lo << 1;
+            hi = hi << 1;
+        }
+    }
+
+    return result;
 }
