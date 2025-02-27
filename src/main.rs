@@ -1,11 +1,10 @@
-use std::{fs::File, io::Read, path::{Path, PathBuf}, sync::mpsc};
+use std::{cell::RefCell, fs::File, io::Read, path::{Path, PathBuf}, rc::Rc, sync::mpsc};
 
-use cpu::{CPUState, Freg};
 use log::{trace, Level, LevelFilter};
 use opcode_parser::parse_opcode_file;
 use simplelog::{Color, ColorChoice, Config, ConfigBuilder, TermLogger, TerminalMode};
 
-use GBEmu::{bus::{Bus, InterruptHandlers}, cartridge::Cart, clock::{self, Clock}, cpu::{self, CPU}};
+use GBEmu::{bus::{Bus, InterruptHandlers}, cartridge::Cart, clock::{self, Clock}, cpu::{self, CPU}, ppu::PPU};
 
 const blargg1: &str = "01-special";
 const blargg3: &str = "03-op sp,hl";
@@ -53,7 +52,10 @@ fn main() {
     println!("{}", opcode_file.unprefixed.get("0x04").unwrap());
     println!("{}", opcode_file.unprefixed.get("0xD0").unwrap());
 
-    let mut cpu = CPU::new(&mut bus, &opcode_file);
+    let bus_cell = Rc::new(RefCell::new(bus));
+    let mut cpu = CPU::new(&bus_cell, &opcode_file);
+    let mut ppu = PPU::new(&bus_cell);
+    ppu.do_work();
     //cpu.tick();
     println!("{}", cpu.f);
     //cpu.f = Freg::from(u8::from(0b01100010));

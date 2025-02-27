@@ -260,6 +260,8 @@ pub fn perform_ADD_signed_to_SP(cpu: &mut CPU, val: i8) -> u16 {
 
 #[cfg(test)]
 mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
     use crate::bus::{Bus, InterruptHandlers};
     use opcode_parser::{parse_opcode_file, OpcodeFile};
 
@@ -268,11 +270,11 @@ mod tests {
    
     struct TestContext {
         opcode_file: OpcodeFile,
-        bus: Bus
+        bus: Rc<RefCell<Bus>>
     }
 
     fn setup<'a>() -> TestContext {
-        let bus = Bus::new(InterruptHandlers::new());
+        let bus = Rc::new(RefCell::new(Bus::new(InterruptHandlers::new())));
         let opcode_file = parse_opcode_file("opcodes.json");
         TestContext {
             bus,

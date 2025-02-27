@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, f32, io::LineWriter, ops::BitAnd, sync::{mpsc::{self, Receiver, SyncSender}, Arc}, thread};
+use std::{cell::RefCell, collections::VecDeque, f32, io::LineWriter, ops::BitAnd, rc::Rc, sync::{mpsc::{self, Receiver, SyncSender}, Arc}, thread};
 
 use eframe::egui;
 use egui::{epaint::TextureManager, load::SizedTexture, vec2, Color32, ColorImage, FontDefinitions, FontFamily, FontId, Image, ImageData, ImageSource, Key, Label, Layout, Margin, Pos2, Rect, RichText, Stroke, TextBuffer, TextureFilter, TextureOptions, Ui, Vec2, WidgetText};
@@ -75,7 +75,8 @@ fn main() {
 
         let opcode_file = parse_opcode_file("opcodes.json");
 
-        let mut cpu = CPU::new(&mut bus, &opcode_file);
+        let bus_cell = Rc::new(RefCell::new(bus));
+        let mut cpu = CPU::new(&bus_cell, &opcode_file);
         //cpu.tick();
         println!("{}", cpu.f);
         //cpu.f = Freg::from(u8::from(0b01100010));

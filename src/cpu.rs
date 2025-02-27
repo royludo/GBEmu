@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, fmt::Display, u16};
+use std::{cell::RefCell, collections::VecDeque, fmt::Display, rc::Rc, u16};
 
 use bitfield_struct::bitfield;
 use log::{debug, error, trace};
@@ -177,7 +177,7 @@ pub struct CPU<'a> {
 
     pub ime: bool,
 
-    pub bus: &'a mut Bus,
+    pub bus: &'a Rc<RefCell<Bus>>,
     pub opcodes: &'a OpcodeFile,
 
     // cpu only acts when it is 0
@@ -212,12 +212,12 @@ impl<'a> Display for CPU<'a> {
         , self.a, self.f, self.b, self.c, self.d, self.e, self.h, self.l,
         self.sp, self.pc, 
         self.instr_additional_bytes,
-        self.bus.memory[0x0100..0x0110].iter().map(|e| format!("{:#04X}", e)).collect::<Vec<String>>().join(" "))
+        self.bus.borrow().memory[0x0100..0x0110].iter().map(|e| format!("{:#04X}", e)).collect::<Vec<String>>().join(" "))
     }
 }
 
 impl<'a> CPU<'a> {
-    pub fn new(bus: &'a mut Bus, opcode_file: &'a OpcodeFile) -> Self {
+    pub fn new(bus: &'a Rc<RefCell<Bus>>, opcode_file: &'a OpcodeFile) -> Self {
         let mut cpu = CPU {
             a: 0x01, f: Freg::from_bits(0x00), // F has to be overwritten during boot
             b: 0x00, c: 0x13,
@@ -240,7 +240,7 @@ impl<'a> CPU<'a> {
         // BOOT
         // see https://gbdev.io/pandocs/Power_Up_Sequence.html#cpu-registers
         trace!("Start BOOT");
-        let header_checksum = cpu.bus.mem_read(0x014D).unwrap();
+        let header_checksum = cpu.bus.borrow().mem_read(0x014D).unwrap();
         cpu.f.set_z(true);
         cpu.f.set_n(false);
         if header_checksum == 0 {
@@ -318,7 +318,7 @@ impl<'a> CPU<'a> {
 
             trace!("Fetch instructions infos");
 
-            let instr = self.bus.mem_read(self.pc)?;
+            let instr = self.bus.borrow().mem_read(self.pc)?;
 
             if instr == 0xCB && !self.current_is_cb_prefixed {
                 // PREFIX
@@ -1148,7 +1148,7 @@ impl<'a> CPU<'a> {
 
             MicroOp::ReadFromHLPointerIntoR8(reg) => {
                 let addr = self.read_hl();
-                let val = self.bus.mem_read(addr)?;
+                let val = self.bus.borrow().mem_read(addr)?;
                 let _ = self.write_to_r8(reg, val); // has to be InstantWrite
                 Ok(())
             },
@@ -1158,23 +1158,23 @@ impl<'a> CPU<'a> {
                     MicroOpR8Read::InstantRead(v) => v,
                     _ => panic!("Should only be InstantRead"),
                 };
-                self.bus.mem_write(addr, val)
+                self.bus.borrow_mut().mem_write(addr, val)
             },
             MicroOp::ReadByteIntoNonHLR8(reg) => {
                 match reg {
-                    0 => self.b = self.bus.mem_read(self.pc)?,
-                    1 => self.c = self.bus.mem_read(self.pc)?,
-                    2 => self.d = self.bus.mem_read(self.pc)?,
-                    3 => self.e = self.bus.mem_read(self.pc)?,
-                    4 => self.h = self.bus.mem_read(self.pc)?,
-                    5 => self.l = self.bus.mem_read(self.pc)?,
-                    7 => self.a = self.bus.mem_read(self.pc)?,
+                    0 => self.b = self.bus.borrow().mem_read(self.pc)?,
+                    1 => self.c = self.bus.borrow().mem_read(self.pc)?,
+                    2 => self.d = self.bus.borrow().mem_read(self.pc)?,
+                    3 => self.e = self.bus.borrow().mem_read(self.pc)?,
+                    4 => self.h = self.bus.borrow().mem_read(self.pc)?,
+                    5 => self.l = self.bus.borrow().mem_read(self.pc)?,
+                    7 => self.a = self.bus.borrow().mem_read(self.pc)?,
                     _ => panic!("wrong register number, [HL] not possible here"),
                 };
                 Ok(())
             },
             MicroOp::BufferCurrentByte => {
-                self.instr_additional_bytes.push(self.bus.mem_read(self.pc)?);
+                self.instr_additional_bytes.push(self.bus.borrow().mem_read(self.pc)?);
                 Ok(())
             },
             /*MicroOp::BufferCurrentByteAndIncrPC => {
@@ -1186,7 +1186,7 @@ impl<'a> CPU<'a> {
                 if self.instr_additional_bytes.len() != 1 {
                     panic!("Length of cpu byte buffer is {} and not 1, undefined behavior", self.instr_additional_bytes.len());
                 }
-                self.bus.mem_write(addr, self.instr_additional_bytes.pop().unwrap())
+                self.bus.borrow_mut().mem_write(addr, self.instr_additional_bytes.pop().unwrap())
             },
             /*MicroOp::AddHLPointerToA => {
                 let addr = self.read_hl();
@@ -1196,31 +1196,31 @@ impl<'a> CPU<'a> {
             },*/
             MicroOp::ReadFromHLPointerAndDoSomething(func) => {
                 let addr = self.read_hl();
-                let val = self.bus.mem_read(addr)?;
+                let val = self.bus.borrow().mem_read(addr)?;
                 func(self, val);
                 Ok(())
             },
             MicroOp::ReadNextByteAndDoSomething(func) => {
-                let val = self.bus.mem_read(self.pc)?;
+                let val = self.bus.borrow().mem_read(self.pc)?;
                 func(self, val);
                 Ok(())
             },
             MicroOp::ReadFromHLPointerAndDoSomethingIntoBuffer(func) => {
                 let addr = self.read_hl();
-                let val = self.bus.mem_read(addr)?;
+                let val = self.bus.borrow().mem_read(addr)?;
                 let result_val = func(self, val);
                 self.instr_additional_bytes.push(result_val);
                 Ok(())
             },
             MicroOp::ReadFromHLPointerAndDoBitOps(func, bit_index) => {
                 let addr = self.read_hl();
-                let val = self.bus.mem_read(addr)?;
+                let val = self.bus.borrow().mem_read(addr)?;
                 func(self, val, bit_index);
                 Ok(())
             },
             MicroOp::ReadFromHLPointerAndDoBitOpsIntoBuffer(func, bit_index) => {
                 let addr = self.read_hl();
-                let val = self.bus.mem_read(addr)?;
+                let val = self.bus.borrow().mem_read(addr)?;
                 let result_val = func(self, val, bit_index);
                 self.instr_additional_bytes.push(result_val);
                 Ok(())
@@ -1237,12 +1237,12 @@ impl<'a> CPU<'a> {
             },
             MicroOp::WriteRegAToR16Pointer(reg) => {
                 let addr = self.read_from_r16mem(reg);
-                self.bus.mem_write(addr, self.a)?;
+                self.bus.borrow_mut().mem_write(addr, self.a)?;
                 Ok(())
             },
             MicroOp::WriteR16PointerToRegA(reg) => {
                 let addr = self.read_from_r16mem(reg);
-                self.a = self.bus.mem_read(addr)?;
+                self.a = self.bus.borrow().mem_read(addr)?;
                 Ok(())
             },
             MicroOp::WriteSPByteToBufferAsAddr(byte_part) => {
@@ -1260,7 +1260,7 @@ impl<'a> CPU<'a> {
                     // high part
                     (self.sp >> 8) as u8
                 };
-                self.bus.mem_write(addr, byte)
+                self.bus.borrow_mut().mem_write(addr, byte)
             },
             MicroOp::JumpAtBuffered8bitOffset => {
                 if self.instr_additional_bytes.len() != 1 {
@@ -1325,19 +1325,19 @@ impl<'a> CPU<'a> {
                     MicroOpR8Read::InstantRead(val) => val,
                     MicroOpR8Read::ReadFromHL => panic!("should not be reading from HL here"),
                 };
-                self.bus.mem_write(self.sp, val)
+                self.bus.borrow_mut().mem_write(self.sp, val)
             },
             MicroOp::CopySPAddrToR8(r8) => {
-                let val = self.bus.mem_read(self.sp)?;
+                let val = self.bus.borrow().mem_read(self.sp)?;
                 self.write_to_r8(r8, val);
                 Ok(())
             },
             MicroOp::CopyRegFtoSPAddr => {
                 let val = self.f.into_bits() & 0xF0;
-                self.bus.mem_write(self.sp, val)
+                self.bus.borrow_mut().mem_write(self.sp, val)
             },
             MicroOp::CopySPAddrToRegF => {
-                let val = self.bus.mem_read(self.sp)?;
+                let val = self.bus.borrow().mem_read(self.sp)?;
                 self.f.set_z(val & 0b1000_0000 == 0b1000_0000);
                 self.f.set_n(val & 0b0100_0000 == 0b0100_0000);
                 self.f.set_h(val & 0b0010_0000 == 0b0010_0000);
@@ -1347,18 +1347,18 @@ impl<'a> CPU<'a> {
             MicroOp::CopyCurrentPCAddrPartToSPAddr(byte_part) => {
                 if byte_part == 0 {
                     let byte = (self.pc & 0x00FF) as u8 ;
-                    self.bus.mem_write(self.sp, byte)
+                    self.bus.borrow_mut().mem_write(self.sp, byte)
                 }
                 else if byte_part == 1 {
                     let byte = ((self.pc & 0xFF00) >> 8) as u8 ;
-                    self.bus.mem_write(self.sp, byte)
+                    self.bus.borrow_mut().mem_write(self.sp, byte)
                 }
                 else {
                     panic!("byte_part should be 0 or 1, not {}", byte_part);
                 }
             },
             MicroOp::CopySPAddrToBuffer16BytePart => {
-                let byte = self.bus.mem_read(self.sp)?;
+                let byte = self.bus.borrow().mem_read(self.sp)?;
                 self.instr_additional_bytes.push(byte);
                 Ok(())
             },
@@ -1423,11 +1423,11 @@ impl<'a> CPU<'a> {
             },
             MicroOp::WriteAToCptrHi => {
                 let addr = 0xFF00 | self.c as u16;
-                self.bus.mem_write(addr, self.a)
+                self.bus.borrow_mut().mem_write(addr, self.a)
             },
             MicroOp::WriteCptrHiToA =>{
                 let addr = 0xFF00 | self.c as u16;
-                self.a = self.bus.mem_read(addr)?;
+                self.a = self.bus.borrow().mem_read(addr)?;
                 Ok(())
             },
             MicroOp::WriteAToBufferAsPtrHi => {
@@ -1435,14 +1435,14 @@ impl<'a> CPU<'a> {
                     panic!("Length of cpu byte buffer is {} and not 1, undefined behavior", self.instr_additional_bytes.len());
                 }
                 let addr = 0xFF00 | self.instr_additional_bytes[0] as u16;
-                self.bus.mem_write(addr, self.a)
+                self.bus.borrow_mut().mem_write(addr, self.a)
             },
             MicroOp::WriteBufferAsPtrHiToA => {
                 if self.instr_additional_bytes.len() != 1 {
                     panic!("Length of cpu byte buffer is {} and not 1, undefined behavior", self.instr_additional_bytes.len());
                 }
                 let addr = 0xFF00 | self.instr_additional_bytes[0] as u16;
-                self.a = self.bus.mem_read(addr)?;
+                self.a = self.bus.borrow().mem_read(addr)?;
                 Ok(())
             },
             MicroOp::WriteBuffer16PtrToA => {
@@ -1450,7 +1450,7 @@ impl<'a> CPU<'a> {
                     panic!("Length of cpu byte buffer is {} and not 2, undefined behavior", self.instr_additional_bytes.len());
                 }
                 let addr = ((self.instr_additional_bytes[1] as u16) << 8)  | self.instr_additional_bytes[0] as u16;
-                self.a = self.bus.mem_read(addr)?;
+                self.a = self.bus.borrow().mem_read(addr)?;
                 Ok(())
             },
             MicroOp::WriteAtoBuffer16Ptr => {
@@ -1458,7 +1458,7 @@ impl<'a> CPU<'a> {
                     panic!("Length of cpu byte buffer is {} and not 2, undefined behavior", self.instr_additional_bytes.len());
                 }
                 let addr = ((self.instr_additional_bytes[1] as u16) << 8)  | self.instr_additional_bytes[0] as u16;
-                self.bus.mem_write(addr, self.a)
+                self.bus.borrow_mut().mem_write(addr, self.a)
             },
             MicroOp::CopyHLtoSP => {
                 self.sp = self.read_hl();
@@ -1684,10 +1684,10 @@ impl<'a> CPU<'a> {
             self.l,
             self.sp,
             self.pc,
-            self.bus.memory[self.pc as usize],
-            self.bus.memory[self.pc as usize + 1],
-            self.bus.memory[self.pc as usize + 2],
-            self.bus.memory[self.pc as usize + 3],
+            self.bus.borrow().memory[self.pc as usize],
+            self.bus.borrow().memory[self.pc as usize + 1],
+            self.bus.borrow().memory[self.pc as usize + 2],
+            self.bus.borrow().memory[self.pc as usize + 3],
 
         )
     }
@@ -1708,11 +1708,11 @@ mod tests {
    
     struct TestContext {
         opcode_file: OpcodeFile,
-        bus: Bus
+        bus: Rc<RefCell<Bus>>
     }
 
     fn setup<'a>() -> TestContext {
-        let bus = Bus::new(InterruptHandlers::new());
+        let bus = Rc::new(RefCell::new(Bus::new(InterruptHandlers::new())));
         let opcode_file = parse_opcode_file("opcodes.json");
         TestContext {
             bus,

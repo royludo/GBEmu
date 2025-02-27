@@ -89,7 +89,7 @@ impl CPUState {
         //debug!("{} {}  -- {:#06X} {:#06X}", ptr_row, ptr_col, range_min_addr, range_max_addr);
 
         return MemChunk {
-            bytes: cpu.bus.memory[range_min_addr as usize..=range_max_addr as usize].to_vec(),
+            bytes: cpu.bus.borrow().memory[range_min_addr as usize..=range_max_addr as usize].to_vec(),
             current_addr_index: addr_index,
             chunk_start: start_addr,
         };
@@ -101,7 +101,7 @@ pub struct VRamState {
     pub block0: [u8; 128*16],
 }
 impl VRamState {
-    pub fn from_bus(bus: &mut Bus) -> Self {
+    pub fn from_bus(bus: &Bus) -> Self {
         let mut block0 = [0u8; 128*16];
         block0.clone_from_slice(&bus.memory[0x8000..(0x8000 + 128*16)]);
         return VRamState { block0 };

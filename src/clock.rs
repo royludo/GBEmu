@@ -146,11 +146,11 @@ impl<'a> Clock<'a> {
         }*/
 
         // needed to intercept blargg test output
-        /*let sc = self.cpu.bus.mem_read(0xFF02)?;
+        /*let sc = self.cpu.bus.borrow().mem_read(0xFF02)?;
         if sc == 0x81 {
-            let sb = self.cpu.bus.mem_read(0xFF01)?;
+            let sb = self.cpu.bus.borrow().mem_read(0xFF01)?;
             print!("{}", sb as char);
-            self.cpu.bus.mem_write(0xFF02, 0x00)?;
+            self.cpu.bus.borrow_mut().mem_write(0xFF02, 0x00)?;
         }*/
 
         /*if self.tick_count % 10_000_000 == 0 {
@@ -177,7 +177,7 @@ impl<'a> Clock<'a> {
         debug!("Tick clock {}", self.tick_count);
         self.cpu.do_work()?;
         let cpu_state = CPUState::from_cpu(&self.cpu, add_addr_watched);
-        let vram_state = VRamState::from_bus(self.cpu.bus);
+        let vram_state = VRamState::from_bus(&self.cpu.bus.borrow());
         let gameboy_state = GameBoyState::new(cpu_state, vram_state);
         tx.send(gameboy_state);
 

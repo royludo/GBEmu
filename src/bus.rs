@@ -2,7 +2,7 @@ use std::{fs::File, io::Read, path::Path};
 
 use log::{debug, error, trace, warn};
 
-use crate::{cartridge::Cart, errors::InterruptSignal};
+use crate::{cartridge::Cart, errors::InterruptSignal, ppu::PPU};
 
 
 #[derive(Debug)]
@@ -73,6 +73,11 @@ impl Bus {
         }
         // else trying to write to ROM
         //error!("Trying to write to ROM at {:#06X}", addr);
+    }
+
+    // when PPU needs to access its own memory on the bus that would otherwise be blocked for CPU
+    pub fn direct_ppu_read(&self, ppu: &PPU, addr: u16) {
+
     }
     
     pub fn overwrite_from_file(&mut self, start_byte: usize, path: impl AsRef<Path>) {
