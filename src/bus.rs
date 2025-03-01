@@ -1,5 +1,6 @@
 use std::{fs::File, io::Read, path::Path};
 
+use bitfield_struct::bitfield;
 use log::{debug, error, trace, warn};
 
 use crate::{cartridge::Cart, errors::InterruptSignal, ppu::PPU};
@@ -55,31 +56,44 @@ impl Bus {
     pub fn mem_write(&mut self, addr: u16, val: u8) -> Result<(), InterruptSignal> {
         debug!("Writing to bus at {:#06X}: {:#04X}", addr, val);
         if addr > 0x7FFF {
-            self.memory[addr as usize] = val;
-            if let Some(handler) = self.interrupt_handlers.write_addr_interrupt {
-                if handler(addr) {
-                    return Err(InterruptSignal::WriteToAddress(addr));
-                }
+            // exclude read-only addresses
+            if addr == LY_a { // LY
+                warn!("Trying to write to LY at {:#06X}", addr);
+                Ok(())
             }
-            if let Some(handler) = self.interrupt_handlers.write_content_interrupt {
-                if handler(val) {
-                    return Err(InterruptSignal::WriteToAddress(addr));
+            else { // valid writable address
+                self.memory[addr as usize] = val;
+                if let Some(handler) = self.interrupt_handlers.write_addr_interrupt {
+                    if handler(addr) {
+                        return Err(InterruptSignal::WriteToAddress(addr));
+                    }
                 }
+                if let Some(handler) = self.interrupt_handlers.write_content_interrupt {
+                    if handler(val) {
+                        return Err(InterruptSignal::WriteToAddress(addr));
+                    }
+                }
+                Ok(())
             }
-            Ok(())
         }
         else {
+            // else trying to write to ROM
+            warn!("Trying to write to ROM at {:#06X}", addr);
             Ok(())
         }
-        // else trying to write to ROM
-        //error!("Trying to write to ROM at {:#06X}", addr);
+        
     }
 
     // when PPU needs to access its own memory on the bus that would otherwise be blocked for CPU
-    pub fn direct_ppu_read(&self, ppu: &PPU, addr: u16) {
-
+    pub fn direct_ppu_read(&self, ppu: &PPU, addr: u16) -> u8 {
+        let byte_read = self.memory[addr as usize];
+        return byte_read;
     }
-    
+
+    pub fn direct_ppu_write(&mut self, ppu: &PPU, addr: u16, val: u8) {
+        self.memory[addr as usize] = val;
+    }
+ 
     pub fn overwrite_from_file(&mut self, start_byte: usize, path: impl AsRef<Path>) {
         let mut file = File::open(&path).unwrap();
         let mut bytes:Vec<u8> = vec![];
@@ -123,3 +137,36 @@ impl InterruptHandlers {
         return self;
     }
 }
+
+#[bitfield(u8)]
+pub struct LCDCReg { // 0xFF40
+    pub bgwin_enable: bool,
+    pub obj_enable: bool,
+    pub obj_size: bool,
+    pub bg_tile_map: bool,
+    pub bgwin_tile_area: bool,
+    pub win_enable: bool,
+    pub win_tile_map: bool,
+    pub lcdppu_enable: bool,
+}
+
+#[bitfield(u8)]
+pub struct STATReg { // 0xFF41
+    #[bits(2)]
+    pub mode: u8,
+    pub lyc_eq_ly: bool,
+    pub mode0_int_select: bool,
+    pub mode1_int_select: bool,
+    pub mode2_int_select: bool,
+    pub lyc_int_select: bool,
+    pub unused: bool,
+}
+
+
+pub const LCDC_a    : u16 = 0xFF40;
+pub const STAT_a    : u16 = 0xFF41;
+pub const SCY_a     : u16 = 0xFF42;
+pub const SCX_a     : u16 = 0xFF43;
+pub const LY_a      : u16 = 0xFF44;
+pub const LYC_a     : u16 = 0xFF45;
+pub const DMA_a     : u16 = 0xFF46;

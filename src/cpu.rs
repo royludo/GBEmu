@@ -239,7 +239,7 @@ impl<'a> CPU<'a> {
 
         // BOOT
         // see https://gbdev.io/pandocs/Power_Up_Sequence.html#cpu-registers
-        trace!("Start BOOT");
+        trace!("Start CPU BOOT");
         let header_checksum = cpu.bus.borrow().mem_read(0x014D).unwrap();
         cpu.f.set_z(true);
         cpu.f.set_n(false);
@@ -251,7 +251,7 @@ impl<'a> CPU<'a> {
             cpu.f.set_h(true);
             cpu.f.set_c(true);
         }
-        trace!("End BOOT");
+        trace!("End CPU BOOT");
 
         return cpu;
     }
@@ -306,7 +306,7 @@ impl<'a> CPU<'a> {
         let emulation run a fast as possible then sleep for 1/60s (= 1 frame)
      */
     pub fn do_work(&mut self) -> Result<(), InterruptSignal> {
-        
+        trace!("----- CPU -----");
         if self.micro_op_queue.is_empty() {
             // previous instruction has been entirely carried out, resolve EI
             if self.ei_after_next_instr {

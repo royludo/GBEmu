@@ -55,7 +55,6 @@ fn main() {
     let bus_cell = Rc::new(RefCell::new(bus));
     let mut cpu = CPU::new(&bus_cell, &opcode_file);
     let mut ppu = PPU::new(&bus_cell);
-    ppu.do_work();
     //cpu.tick();
     println!("{}", cpu.f);
     //cpu.f = Freg::from(u8::from(0b01100010));
@@ -68,7 +67,7 @@ fn main() {
     cpu.c = 0x01;
     cpu.write_hl(0x109);*/
     //let mut clock = Clock::new(clock::ClockMode::Step, &mut cpu);
-    let mut clock = Clock::new(clock::ClockMode::Unlimited, &mut cpu);
+    let mut clock = Clock::new(clock::ClockMode::Step, &mut cpu, &mut ppu);
     clock.start(None, None);
 }
 

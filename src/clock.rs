@@ -2,7 +2,7 @@ use std::{io::{stdin, stdout, Read, Write}, sync::mpsc::{Receiver, SyncSender}, 
 
 use log::{debug, error, info, trace, warn};
 
-use crate::{cpu::CPU, errors::InterruptSignal, states::{CPUState, GameBoyState, VRamState}};
+use crate::{cpu::CPU, errors::InterruptSignal, ppu::PPU, states::{CPUState, GameBoyState, VRamState}};
 
 
 
@@ -20,13 +20,14 @@ pub enum ClockMode {
 pub struct Clock<'a> {
     pub tick_count: u64,
     pub mode: ClockMode,
-    pub cpu: &'a mut CPU<'a>
+    pub cpu: &'a mut CPU<'a>,
+    pub ppu: &'a mut PPU<'a>
 
 }
 
 impl<'a> Clock<'a> {
-    pub fn new(mode: ClockMode, cpu: &'a mut CPU<'a>) -> Self {
-        return Clock{tick_count: 0, mode, cpu: cpu};
+    pub fn new(mode: ClockMode, cpu: &'a mut CPU<'a>, ppu: &'a mut PPU<'a>) -> Self {
+        return Clock{tick_count: 0, mode, cpu, ppu};
     }
 
     pub fn start(&mut self, tx: Option<SyncSender<GameBoyState>>, rx: Option<Receiver<u16>>) {
@@ -138,6 +139,8 @@ impl<'a> Clock<'a> {
         //self.cpu.tick();
         //let op_result = self.cpu.do_work();
         self.cpu.do_work()?;
+        self.ppu.do_work()?;
+        self.ppu.do_work()?;
 
         // update cpu state accordingly
         /*self.cpu.pc += op_result.incr_pc as u16;
@@ -176,6 +179,8 @@ impl<'a> Clock<'a> {
         let add_addr_watched= rx.recv().unwrap();
         debug!("Tick clock {}", self.tick_count);
         self.cpu.do_work()?;
+        self.ppu.do_work()?;
+        self.ppu.do_work()?;
         let cpu_state = CPUState::from_cpu(&self.cpu, add_addr_watched);
         let vram_state = VRamState::from_bus(&self.cpu.bus.borrow());
         let gameboy_state = GameBoyState::new(cpu_state, vram_state);
