@@ -7,7 +7,7 @@ use log_console::MessageSenderLog;
 use opcode_parser::parse_opcode_file;
 use log::{error, info, trace, Level, LevelFilter};
 use simplelog::{Color, ColorChoice, CombinedLogger, Config, ConfigBuilder, TermLogger, TerminalMode, WriteLogger};
-use GBEmu::{bus::{Bus, InterruptHandlers}, cartridge::Cart, clock::{self, Clock}, cpu::CPU, states::{GameBoyState, MemChunk}};
+use GBEmu::{bus::{Bus, InterruptHandlers}, cartridge::Cart, clock::{self, Clock}, cpu::CPU, ppu::PPU, states::{GameBoyState, MemChunk}};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -53,7 +53,7 @@ fn main() {
     
 
     let (sender_cpustate,rx_cpustate) = mpsc::sync_channel::<GameBoyState>(0);
-    let (sender_clocksignal,rx_clocksignal) = mpsc::sync_channel::<u16>(0);
+    let (sender_clocksignal,rx_clocksignal) = mpsc::sync_channel::<(u16, u64)>(0);
     
 
     
@@ -77,6 +77,7 @@ fn main() {
 
         let bus_cell = Rc::new(RefCell::new(bus));
         let mut cpu = CPU::new(&bus_cell, &opcode_file);
+        let mut ppu = PPU::new(&bus_cell);
         //cpu.tick();
         println!("{}", cpu.f);
         //cpu.f = Freg::from(u8::from(0b01100010));
@@ -90,7 +91,7 @@ fn main() {
         cpu.write_hl(0x109);*/
         
         //let mut clock = Clock::new(clock::ClockMode::MessagePassingStep, &mut cpu);
-        let mut clock = Clock::new(clock::ClockMode::MessagePassingStep, &mut cpu);
+        let mut clock = Clock::new(clock::ClockMode::MessagePassingStep, &mut cpu, &mut ppu);
         clock.start(Some(sender_cpustate), Some(rx_clocksignal));
     });
 
@@ -111,7 +112,7 @@ fn main() {
 }
 
 struct MyEguiApp {
-    sender_clocksignal: SyncSender<u16>,
+    sender_clocksignal: SyncSender<(u16, u64)>,
     rx_cpustate: Receiver<GameBoyState>,
 
     gb_state: GameBoyState,
@@ -120,6 +121,8 @@ struct MyEguiApp {
     rom_file_dialog: Option<FileDialog>,
     custom_code_file_path: String,
     custom_code_file_dialog: Option<FileDialog>,
+
+    skip_ticks: String,
 
     log_receiver: Receiver<String>,
     log_line_buffer: Vec<String>,
@@ -132,7 +135,7 @@ struct MyEguiApp {
 
 impl MyEguiApp {
     fn new(cc: &eframe::CreationContext<'_>, 
-        sender_clocksignal: SyncSender<u16>, 
+        sender_clocksignal: SyncSender<(u16, u64)>, 
         rx_cpustate: Receiver<GameBoyState>, 
         log_receiver: Receiver<String>,
         test_img: ImageData
@@ -146,6 +149,7 @@ impl MyEguiApp {
             rom_file_dialog: None,
             custom_code_file_path: "test2".to_owned(),
             custom_code_file_dialog: None,
+            skip_ticks: "1".to_owned(),
             log_receiver: log_receiver,
             log_line_buffer: vec![],
             log_size: 500,
@@ -277,19 +281,27 @@ impl eframe::App for MyEguiApp {
         egui::SidePanel::right("right_control_panel").min_width(300.).show(ctx, |ui| {
             ui.vertical(|ui| {
 
-                if ui.add(egui::Button::new("Tick clock [T]")).clicked() 
-                    ||  ctx.input(|i| i.key_pressed(Key::T)) {
-                    self.sender_clocksignal.send(
-                        u16::from_str_radix( self.additional_addr_watched.as_str(), 16).unwrap()
-                    ).unwrap();
-                    self.gb_state = self.rx_cpustate.recv().unwrap();
-                    let vram = &self.gb_state.vram_state;
-                    let rgb_vals = decode_vram_data(&vram.block0[0..16]);
+                ui.horizontal(|ui| {
 
-                    let color_img = ColorImage::from_rgb([8, 8], &rgb_vals);
-                    let img_data = ImageData::Color(Arc::new(color_img));
-                    self.test_img = img_data;
-                }
+                    if ui.add(egui::Button::new("Tick clock [T]")).clicked() 
+                        ||  ctx.input(|i| i.key_pressed(Key::T)) {
+                        self.sender_clocksignal.send((
+                            u16::from_str_radix( self.additional_addr_watched.as_str(), 16).unwrap(),
+                            u64::from_str_radix(self.skip_ticks.as_str(), 10).unwrap()
+                        )).unwrap();
+                        self.gb_state = self.rx_cpustate.recv().unwrap();
+                        let vram = &self.gb_state.vram_state;
+                        let rgb_vals = decode_vram_data(&vram.block0[0..16]);
+
+                        let color_img = ColorImage::from_rgb([8, 8], &rgb_vals);
+                        let img_data = ImageData::Color(Arc::new(color_img));
+                        self.test_img = img_data;
+                    }
+
+                    ui.label("Skip: ");
+                    let skip_tick_response = ui.add(egui::TextEdit::singleline(&mut self.skip_ticks));
+                });
+                
 
                 egui::Grid::new("register_grid").min_col_width(70.).show(ui, |ui| {
                     ui.style_mut().override_font_id = Some(FontId { size: 15. , family: FontFamily::Monospace });

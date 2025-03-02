@@ -30,7 +30,7 @@ impl<'a> Clock<'a> {
         return Clock{tick_count: 0, mode, cpu, ppu};
     }
 
-    pub fn start(&mut self, tx: Option<SyncSender<GameBoyState>>, rx: Option<Receiver<u16>>) {
+    pub fn start(&mut self, tx: Option<SyncSender<GameBoyState>>, rx: Option<Receiver<(u16, u64)>>) {
         match self.mode {
             ClockMode::Step => {
                 loop {
@@ -175,8 +175,22 @@ impl<'a> Clock<'a> {
         Ok(())
     }
 
-    pub fn tick_mpsc(&mut self, tx: &SyncSender<GameBoyState>, rx: &Receiver<u16>) -> Result<(), InterruptSignal> {
-        let add_addr_watched= rx.recv().unwrap();
+    pub fn tick_mpsc(&mut self, tx: &SyncSender<GameBoyState>, rx: &Receiver<(u16, u64)>) -> Result<(), InterruptSignal> {
+        let (add_addr_watched, mut skip_ticks) = rx.recv().unwrap();
+
+        if skip_ticks == 0 {skip_ticks = 1;} // clamp to avoid panic on the following line
+        for _ in 0..skip_ticks-1 {
+            debug!("Tick clock {}", self.tick_count);
+            self.cpu.do_work()?;
+            self.ppu.do_work()?;
+            self.ppu.do_work()?;
+
+            debug!("End of tick clock {}", self.tick_count);
+            trace!("=========================================================");
+            self.tick_count += 4;  
+        }
+
+
         debug!("Tick clock {}", self.tick_count);
         self.cpu.do_work()?;
         self.ppu.do_work()?;
