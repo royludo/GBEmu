@@ -1,8 +1,166 @@
 use std::{cell::RefCell, rc::Rc};
 
+use bitfield_struct::bitfield;
 use log::{error, trace, warn};
 
 use crate::{bus::{self, Bus, LCDCReg, STATReg}, errors::InterruptSignal};
+
+
+#[derive(Debug)]
+pub struct PPU<'a> {
+    pub bus: &'a Rc<RefCell<Bus>>,
+    pub line_tick: u64,
+    pub screen: [u8; 256*256],
+    pub visible_sprites: Vec<OAMEntry>, // TODO when to empty it ?! vblank hblank ? start of oam ?
+}
+
+impl<'a> PPU<'a> {
+    pub fn new(bus: &'a Rc<RefCell<Bus>>) -> Self {
+        let mut ppu = PPU { 
+            bus, 
+            line_tick: 0,
+            screen: [0; 256*256],
+            visible_sprites: vec![],
+         };
+
+        // BOOT
+        // see https://gbdev.io/pandocs/Power_Up_Sequence.html#cpu-registers
+        trace!("Start PPU BOOT");
+        ppu.set_LCDC(LCDCReg::from_bits(0x91));
+        ppu.set_STAT(STATReg::from_bits(0x85));
+        ppu.set_LY(144); // TODO different from normal startup value (0), but consistent with default vblank
+
+        trace!("End PPU BOOT");
+        return ppu;
+    }
+
+    fn set_LY(&mut self, val: u8) {
+        self.bus.borrow_mut().direct_ppu_write(self, bus::LY_a, val);
+    }
+
+    fn get_LY(&self) -> u8 {
+        return self.bus.borrow().direct_ppu_read(self, bus::LY_a);
+    }
+
+    fn get_LCDC(&self) -> LCDCReg {
+        return self.bus.borrow().direct_ppu_read(self, bus::LCDC_a).into();
+    }
+
+    fn set_LCDC(&mut self, val: LCDCReg) {
+        self.bus.borrow_mut().direct_ppu_write(self, bus::LCDC_a, val.into_bits());
+    }
+
+    fn get_STAT(&self) -> STATReg {
+        return self.bus.borrow().direct_ppu_read(self, bus::STAT_a).into();
+    }
+
+    fn set_STAT(&mut self, val: STATReg) {
+        self.bus.borrow_mut().direct_ppu_write(self, bus::STAT_a, val.into_bits());
+    }
+
+    fn update_lyc_eq_ly(&mut self) {
+        trace!("Update lyc==ly STAT flag");
+        let lyc = self.bus.borrow().direct_ppu_read(self, bus::LYC_a);
+        let mut stat_reg = self.get_STAT();
+        stat_reg.set_lyc_eq_ly(lyc == self.get_LY());
+        self.set_STAT(stat_reg);
+    }
+
+    fn transition_to_mode2(&mut self) {
+        let mut stat_reg = self.get_STAT();
+        stat_reg.set_mode(Mode::Mode2_OAM.into());
+        self.set_STAT(stat_reg);
+
+        // lock OAM region
+        self.bus.borrow_mut().is_OAM_locked = true;
+
+        self.visible_sprites.clear();
+    }
+
+    // atomic ppu work cycle = 2 T-cycle
+    pub fn do_work(&mut self) -> Result<(), InterruptSignal> {
+        trace!("----- PPU -----");
+        
+        // get all of the PPU state from the actual registers from bus
+        // (registers that are normally internal to the PPU)
+        let ly = self.get_LY();
+        let current_mode = Mode::from(self.get_STAT().mode());
+
+        trace!("ly: {} x: {} mode: {:?}", ly, self.line_tick, current_mode);
+        trace!("LCDC: {:?}", self.get_LCDC());
+        trace!("STAT: {:?}", self.get_STAT());
+
+        match current_mode {
+            Mode::Mode2_OAM => {
+                trace!("OAM search");
+                // read entire OAM entry (4 bytes), use 2 cycles which is this call's tick credit
+                let oam_addr = bus::OAM_start_a + (self.line_tick as u16 * 2);
+                trace!("Read 4 byte entry at addr: {:#06X}", oam_addr);
+                let byte0 = self.bus.borrow().direct_ppu_read(self, oam_addr);
+                let byte1 = self.bus.borrow().direct_ppu_read(self, oam_addr + 1);
+                let byte2 = self.bus.borrow().direct_ppu_read(self, oam_addr + 2);
+                let byte3 = self.bus.borrow().direct_ppu_read(self, oam_addr + 3);
+
+                let oam_entry = OAMEntry{
+                    y_pos: byte0,
+                    x_pos: byte1,
+                    tile_index: byte2,
+                    flags: OAMByte3Flags::from_bits(byte3),
+                };
+                trace!("OAM entry: {:?}", oam_entry);
+
+                let obj_height: u8 = if self.get_LCDC().obj_size() {16} else {8};
+                let current_screen_y = self.get_LY() + 16;
+                if current_screen_y >= oam_entry.y_pos && current_screen_y < oam_entry.y_pos + obj_height {
+                    // object/sprite is visible
+                    trace!("sprite is visible");
+                    self.visible_sprites.push(oam_entry);
+                }
+                
+                // state transition
+                self.line_tick += 2;
+                if self.line_tick >= 80 {
+                    trace!("Found {} total visible sprites", self.visible_sprites.len());
+                    let mut stat_reg = self.get_STAT();
+                    stat_reg.set_mode(Mode::Mode3_Pixel.into());
+                    self.set_STAT(stat_reg);
+                }
+
+            },
+            Mode::Mode3_Pixel => {
+
+            },
+            Mode::Mode0_Hblank =>{
+
+            },
+            Mode::Mode1_Vblank =>{
+
+                // state transition
+                self.line_tick += 2;
+                if self.line_tick >= 456 {
+                    // end of line
+                    self.line_tick -= 456;
+                    if self.line_tick != 0 {
+                        error!("Potential bug here");
+                    }
+                    if ly == 153 {
+                        self.set_LY(0);
+                        self.transition_to_mode2();
+                    }
+                    else {
+                        self.set_LY(ly + 1);
+                    }
+                }
+            },
+        }
+
+        self.update_lyc_eq_ly();
+        
+        
+        Ok(())
+    }
+}
+
 
 #[derive(Debug)]
 pub enum Mode {
@@ -33,108 +191,20 @@ impl Into<u8> for Mode {
     }
 }
 
-#[derive(Debug)]
-pub struct PPU<'a> {
-    pub bus: &'a Rc<RefCell<Bus>>,
-    pub line_tick: u64,
+#[bitfield(u8)]
+pub struct OAMByte3Flags { 
+    #[bits(4)]
+    pub unused: u8, // CGB mode only stuff
+    pub dmg_palette: bool,
+    pub xflip: bool,
+    pub yflip: bool,
+    pub priority: bool,
 }
 
-impl<'a> PPU<'a> {
-    pub fn new(bus: &'a Rc<RefCell<Bus>>) -> Self {
-        let mut ppu = PPU { bus, line_tick: 0 };
-
-        // BOOT
-        // see https://gbdev.io/pandocs/Power_Up_Sequence.html#cpu-registers
-        trace!("Start PPU BOOT");
-        ppu.set_LCDC(LCDCReg::from_bits(0x91));
-        ppu.set_STAT(STATReg::from_bits(0x85));
-        ppu.set_LY(144); // TODO different from normal startup value (0), but consistent with default vblank
-
-        trace!("End PPU BOOT");
-        return ppu;
-    }
-
-    pub fn set_LY(&mut self, val: u8) {
-        self.bus.borrow_mut().direct_ppu_write(self, bus::LY_a, val);
-    }
-
-    pub fn get_LY(&self) -> u8 {
-        return self.bus.borrow().direct_ppu_read(self, bus::LY_a);
-    }
-
-    pub fn get_LCDC(&self) -> LCDCReg {
-        return self.bus.borrow().direct_ppu_read(self, bus::LCDC_a).into();
-    }
-
-    pub fn set_LCDC(&mut self, val: LCDCReg) {
-        self.bus.borrow_mut().direct_ppu_write(self, bus::LCDC_a, val.into_bits());
-    }
-
-    pub fn get_STAT(&self) -> STATReg {
-        return self.bus.borrow().direct_ppu_read(self, bus::STAT_a).into();
-    }
-
-    pub fn set_STAT(&mut self, val: STATReg) {
-        self.bus.borrow_mut().direct_ppu_write(self, bus::STAT_a, val.into_bits());
-    }
-
-    pub fn update_lyc_eq_ly(&mut self) {
-        trace!("Update lyc==ly STAT flag");
-        let lyc = self.bus.borrow().direct_ppu_read(self, bus::LYC_a);
-        let mut stat_reg = self.get_STAT();
-        stat_reg.set_lyc_eq_ly(lyc == self.get_LY());
-        self.set_STAT(stat_reg);
-    }
-
-    // atomic ppu work cycle = 2 T-cycle
-    pub fn do_work(&mut self) -> Result<(), InterruptSignal> {
-        trace!("----- PPU -----");
-        
-        // get all of the PPU state from the actual registers from bus
-        // (registers that are normally internal to the PPU)
-        let ly = self.get_LY();
-        let current_mode = Mode::from(self.get_STAT().mode());
-
-        trace!("ly: {} x: {} mode: {:?}", ly, self.line_tick, current_mode);
-        trace!("LCDC: {:?}", self.get_LCDC());
-        trace!("STAT: {:?}", self.get_STAT());
-
-        match current_mode {
-            Mode::Mode2_OAM => {
-
-            },
-            Mode::Mode3_Pixel => {
-
-            },
-            Mode::Mode0_Hblank =>{
-
-            },
-            Mode::Mode1_Vblank =>{
-
-                // state transition
-                self.line_tick += 2;
-                if self.line_tick >= 456 {
-                    // end of line
-                    self.line_tick -= 456;
-                    if self.line_tick != 0 {
-                        error!("Potential bug here");
-                    }
-                    if ly == 153 {
-                        self.set_LY(0);
-                        let mut stat_reg = self.get_STAT();
-                        stat_reg.set_mode(Mode::Mode2_OAM.into());
-                        self.set_STAT(stat_reg);
-                    }
-                    else {
-                        self.set_LY(ly + 1);
-                    }
-                }
-            },
-        }
-
-        self.update_lyc_eq_ly();
-        
-        
-        Ok(())
-    }
+#[derive(Debug)]
+pub struct OAMEntry {
+    pub y_pos: u8,
+    pub x_pos: u8,
+    pub tile_index: u8,
+    pub flags: OAMByte3Flags,
 }

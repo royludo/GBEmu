@@ -11,6 +11,7 @@ pub struct Bus {
     // entry point at 0x0100
     pub memory: [u8; 1 << 16],
     pub interrupt_handlers: InterruptHandlers,
+    pub is_OAM_locked: bool, // locked to CPU
 }
 
 impl Bus {
@@ -18,6 +19,7 @@ impl Bus {
         return Bus { 
             memory: [0; 1 << 16],
             interrupt_handlers,
+            is_OAM_locked: false,
         };
     }
 
@@ -38,13 +40,22 @@ impl Bus {
         } else {
             self.memory[addr as usize]
         };*/
-        let byte_read = self.memory[addr as usize];
-        debug!("Reading bus at {:#06X}: {:#04X}", addr, byte_read);
         if let Some(handler) = self.interrupt_handlers.read_addr_interrupt {
             if handler(addr) {
                 return Err(InterruptSignal::ReadFromAddress(addr));
             }
         }
+
+        let byte_read = 
+            if self.is_OAM_locked && addr >= OAM_start_a  && addr <= OAM_end_a {
+                // reading OAM while it is locked, return garbage
+                // see https://gbdev.io/pandocs/Rendering.html
+                trace!("Reading OAM while locked!");
+                0xFF
+            } else {
+                self.memory[addr as usize]
+            };
+        debug!("Reading bus at {:#06X}: {:#04X}", addr, byte_read);
         if let Some(handler) = self.interrupt_handlers.read_content_interrupt {
             if handler(byte_read) {
                 return Err(InterruptSignal::ReadFromAddress(addr));
@@ -54,6 +65,11 @@ impl Bus {
     }
 
     pub fn mem_write(&mut self, addr: u16, val: u8) -> Result<(), InterruptSignal> {
+        if let Some(handler) = self.interrupt_handlers.write_addr_interrupt {
+            if handler(addr) {
+                return Err(InterruptSignal::WriteToAddress(addr));
+            }
+        }
         debug!("Writing to bus at {:#06X}: {:#04X}", addr, val);
         if addr > 0x7FFF {
             // exclude read-only addresses
@@ -62,18 +78,20 @@ impl Bus {
                 Ok(())
             }
             else { // valid writable address
-                self.memory[addr as usize] = val;
-                if let Some(handler) = self.interrupt_handlers.write_addr_interrupt {
-                    if handler(addr) {
-                        return Err(InterruptSignal::WriteToAddress(addr));
+                if self.is_OAM_locked && addr >= OAM_start_a  && addr <= OAM_end_a {
+                    // writing to OAM while it is locked, do nothing
+                    // see https://gbdev.io/pandocs/Rendering.html
+                    trace!("Writing to OAM while locked!");
+                    Ok(())
+                } else {
+                    self.memory[addr as usize] = val;
+                    if let Some(handler) = self.interrupt_handlers.write_content_interrupt {
+                        if handler(val) {
+                            return Err(InterruptSignal::WriteToAddress(addr));
+                        }
                     }
+                    Ok(())
                 }
-                if let Some(handler) = self.interrupt_handlers.write_content_interrupt {
-                    if handler(val) {
-                        return Err(InterruptSignal::WriteToAddress(addr));
-                    }
-                }
-                Ok(())
             }
         }
         else {
@@ -163,10 +181,13 @@ pub struct STATReg { // 0xFF41
 }
 
 
-pub const LCDC_a    : u16 = 0xFF40;
-pub const STAT_a    : u16 = 0xFF41;
-pub const SCY_a     : u16 = 0xFF42;
-pub const SCX_a     : u16 = 0xFF43;
-pub const LY_a      : u16 = 0xFF44;
-pub const LYC_a     : u16 = 0xFF45;
-pub const DMA_a     : u16 = 0xFF46;
+pub const OAM_start_a   : u16 = 0xFE00;
+pub const OAM_end_a     : u16 = 0xFE9F;
+
+pub const LCDC_a        : u16 = 0xFF40;
+pub const STAT_a        : u16 = 0xFF41;
+pub const SCY_a         : u16 = 0xFF42;
+pub const SCX_a         : u16 = 0xFF43;
+pub const LY_a          : u16 = 0xFF44;
+pub const LYC_a         : u16 = 0xFF45;
+pub const DMA_a         : u16 = 0xFF46;
