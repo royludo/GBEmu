@@ -1,9 +1,9 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
 use bitfield_struct::bitfield;
 use log::{error, trace, warn};
 
-use crate::{bus::{self, Bus, LCDCReg, STATReg}, errors::InterruptSignal};
+use crate::{bus::{self, Bus, LCDCReg, STATReg}, errors::InterruptSignal, pixel_ops::{PixelFIFO, PixelFetcher}};
 
 
 #[derive(Debug)]
@@ -12,6 +12,9 @@ pub struct PPU<'a> {
     pub line_tick: u64,
     pub screen: [u8; 256*256],
     pub visible_sprites: Vec<OAMEntry>, // TODO when to empty it ?! vblank hblank ? start of oam ?
+    pub object_fifo: PixelFIFO<'a>,
+    pub background_fifo: PixelFIFO<'a>,
+    pub pixel_fetcher: PixelFetcher<'a>,
 }
 
 impl<'a> PPU<'a> {
@@ -21,6 +24,9 @@ impl<'a> PPU<'a> {
             line_tick: 0,
             screen: [0; 256*256],
             visible_sprites: vec![],
+            object_fifo: PixelFIFO::new(bus),
+            background_fifo: PixelFIFO::new(bus),
+            pixel_fetcher: PixelFetcher::new(bus),
          };
 
         // BOOT
@@ -77,6 +83,31 @@ impl<'a> PPU<'a> {
         self.visible_sprites.clear();
     }
 
+    fn transition_to_mode3(&mut self) {
+        let mut stat_reg = self.get_STAT();
+        stat_reg.set_mode(Mode::Mode3_Pixel.into());
+        self.set_STAT(stat_reg);
+
+        // lock VRAM region
+        self.bus.borrow_mut().is_VRAM_locked = true;
+
+        // clear FIFO
+        self.object_fifo.fifo.clear();
+        self.background_fifo.fifo.clear();
+
+    }
+
+    fn transition_to_mode0(&mut self) {
+        let mut stat_reg = self.get_STAT();
+        stat_reg.set_mode(Mode::Mode0_Hblank.into());
+        self.set_STAT(stat_reg);
+
+        // unlock OAM and VRAM
+        self.bus.borrow_mut().is_OAM_locked = false;
+        self.bus.borrow_mut().is_VRAM_locked = false;
+
+    }
+
     // atomic ppu work cycle = 2 T-cycle
     pub fn do_work(&mut self) -> Result<(), InterruptSignal> {
         trace!("----- PPU -----");
@@ -121,13 +152,13 @@ impl<'a> PPU<'a> {
                 self.line_tick += 2;
                 if self.line_tick >= 80 {
                     trace!("Found {} total visible sprites", self.visible_sprites.len());
-                    let mut stat_reg = self.get_STAT();
-                    stat_reg.set_mode(Mode::Mode3_Pixel.into());
-                    self.set_STAT(stat_reg);
+                    self.transition_to_mode3();
                 }
 
             },
             Mode::Mode3_Pixel => {
+
+                // start FIFO
 
             },
             Mode::Mode0_Hblank =>{

@@ -3,7 +3,7 @@ use std::{fs::File, io::Read, path::Path};
 use bitfield_struct::bitfield;
 use log::{debug, error, trace, warn};
 
-use crate::{cartridge::Cart, errors::InterruptSignal, ppu::PPU};
+use crate::{cartridge::Cart, errors::InterruptSignal, pixel_ops::{PixelFIFO, PixelFetcher}, ppu::PPU};
 
 
 #[derive(Debug)]
@@ -12,6 +12,7 @@ pub struct Bus {
     pub memory: [u8; 1 << 16],
     pub interrupt_handlers: InterruptHandlers,
     pub is_OAM_locked: bool, // locked to CPU
+    pub is_VRAM_locked: bool, // idem
 }
 
 impl Bus {
@@ -20,6 +21,7 @@ impl Bus {
             memory: [0; 1 << 16],
             interrupt_handlers,
             is_OAM_locked: false,
+            is_VRAM_locked: false,
         };
     }
 
@@ -52,7 +54,13 @@ impl Bus {
                 // see https://gbdev.io/pandocs/Rendering.html
                 trace!("Reading OAM while locked!");
                 0xFF
-            } else {
+            }
+            else if self.is_VRAM_locked && addr >= VRAM_start_a  && addr <= VRAM_end_a {
+                // reading VRAM while it is locked, return garbage
+                trace!("Reading VRAM while locked!");
+                0xFF
+            }
+            else {
                 self.memory[addr as usize]
             };
         debug!("Reading bus at {:#06X}: {:#04X}", addr, byte_read);
@@ -83,7 +91,13 @@ impl Bus {
                     // see https://gbdev.io/pandocs/Rendering.html
                     trace!("Writing to OAM while locked!");
                     Ok(())
-                } else {
+                } 
+                else if self.is_VRAM_locked && addr >= VRAM_start_a  && addr <= VRAM_end_a {
+                    // writing to VRAM while it is locked, do nothing
+                    trace!("Writing to VRAM while locked!");
+                    Ok(())
+                }
+                else {
                     self.memory[addr as usize] = val;
                     if let Some(handler) = self.interrupt_handlers.write_content_interrupt {
                         if handler(val) {
@@ -111,6 +125,25 @@ impl Bus {
     pub fn direct_ppu_write(&mut self, ppu: &PPU, addr: u16, val: u8) {
         self.memory[addr as usize] = val;
     }
+
+    pub fn direct_fifo_read(&self, fifo: &PixelFIFO, addr: u16) -> u8 {
+        let byte_read = self.memory[addr as usize];
+        return byte_read;
+    }
+
+    pub fn direct_fifo_write(&mut self, fifo: &PixelFIFO, addr: u16, val: u8) {
+        self.memory[addr as usize] = val;
+    }
+
+    pub fn direct_pixfetcher_read(&self, pixfetcher: &PixelFetcher, addr: u16) -> u8 {
+        let byte_read = self.memory[addr as usize];
+        return byte_read;
+    }
+
+    pub fn direct_pixfetcher_write(&mut self, pixfetcher: &PixelFetcher, addr: u16, val: u8) {
+        self.memory[addr as usize] = val;
+    }
+
  
     pub fn overwrite_from_file(&mut self, start_byte: usize, path: impl AsRef<Path>) {
         let mut file = File::open(&path).unwrap();
@@ -180,7 +213,8 @@ pub struct STATReg { // 0xFF41
     pub unused: bool,
 }
 
-
+pub const VRAM_start_a  : u16 = 0x8000;
+pub const VRAM_end_a    : u16 = 0x9FFF;
 pub const OAM_start_a   : u16 = 0xFE00;
 pub const OAM_end_a     : u16 = 0xFE9F;
 
