@@ -44,10 +44,10 @@ fn main() {
         ColorChoice::Auto,
     ).unwrap();*/
 
-    let mut test_img_bytes = [100u8; 64*3];
+    /*let mut test_img_bytes = [100u8; 64*3];
     test_img_bytes[101] = 255;
     let color_img = ColorImage::from_rgb([8, 8], &test_img_bytes);
-    let img_data = ImageData::Color(Arc::new(color_img));
+    let img_data = ImageData::Color(Arc::new(color_img));*/
 
     
 
@@ -106,7 +106,6 @@ fn main() {
             sender_clocksignal, 
             rx_cpustate,
             log_receiver,
-            img_data,
         )))));
 }
 
@@ -140,7 +139,6 @@ impl MyEguiApp {
         sender_clocksignal: SyncSender<(u16, u64)>, 
         rx_cpustate: Receiver<GameBoyState>, 
         log_receiver: Receiver<String>,
-        test_img: ImageData
     ) -> Self {
         // Customize egui here with cc.egui_ctx.set_fonts and cc.egui_ctx.set_visuals.
         // Restore app state using cc.storage (requires the "persistence" feature).
@@ -480,7 +478,7 @@ impl eframe::App for MyEguiApp {
 
         egui::CentralPanel::default().show(ctx, |ui| {
 
-            let color_img = ColorImage::from_gray([256, 256], &self.gb_state.screen);
+            let color_img = ColorImage::from_gray([256, 256], &*self.gb_state.screen);
             let screen_img_data = ImageData::Color(Arc::new(color_img));
             let mut tex_options = TextureOptions::default();
             tex_options.magnification = TextureFilter::Nearest;
