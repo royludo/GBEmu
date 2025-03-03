@@ -1,3 +1,4 @@
+#![allow(non_upper_case_globals)]
 use std::{fs::File, io::Read, path::Path};
 
 use bitfield_struct::bitfield;

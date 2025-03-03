@@ -1,7 +1,6 @@
 use std::{cell::RefCell, collections::VecDeque, f32, io::LineWriter, ops::BitAnd, rc::Rc, sync::{mpsc::{self, Receiver, SyncSender}, Arc}, thread};
 
-use eframe::egui;
-use egui::{epaint::TextureManager, load::SizedTexture, vec2, Color32, ColorImage, FontDefinitions, FontFamily, FontId, Image, ImageData, ImageSource, Key, Label, Layout, Margin, Pos2, Rect, RichText, Stroke, TextBuffer, TextureFilter, TextureOptions, Ui, Vec2, WidgetText};
+use egui::{epaint::TextureManager, load::SizedTexture, vec2, Color32, ColorImage, Context, FontDefinitions, FontFamily, FontId, Image, ImageData, ImageSource, Key, Label, Layout, Margin, Pos2, Rect, RichText, Stroke, TextBuffer, TextureFilter, TextureOptions, Ui, Vec2, Widget, WidgetText};
 use egui_file::FileDialog;
 use log_console::MessageSenderLog;
 use opcode_parser::parse_opcode_file;
@@ -129,7 +128,10 @@ struct MyEguiApp {
     log_size: usize, // number of lines to show
 
     additional_addr_watched: String,
-    test_img: ImageData,
+    vram_tile0: ImageData,
+    vram_tile1: ImageData,
+    vram_tile2: ImageData,
+    vram_tile3: ImageData,
 
 }
 
@@ -154,8 +156,19 @@ impl MyEguiApp {
             log_line_buffer: vec![],
             log_size: 500,
             additional_addr_watched: format!("{:04X}", 0xFF00),
-            test_img,
+            vram_tile0: ImageData::Color(Arc::new(ColorImage::example())),
+            vram_tile1: ImageData::Color(Arc::new(ColorImage::example())),
+            vram_tile2: ImageData::Color(Arc::new(ColorImage::example())),
+            vram_tile3: ImageData::Color(Arc::new(ColorImage::example())),
          }
+    }
+
+    fn render_bool(b: bool) ->  impl Into<WidgetText> {
+        if b {
+            RichText::new("1").background_color(Color32::GRAY).color(Color32::BLACK)
+        } else {
+            RichText::new("0")
+        }
     }
 
     fn memchunk_widget(ui: &mut Ui, id_salt: impl std::hash::Hash, memchunk: &MemChunk) {
@@ -291,11 +304,10 @@ impl eframe::App for MyEguiApp {
                         )).unwrap();
                         self.gb_state = self.rx_cpustate.recv().unwrap();
                         let vram = &self.gb_state.vram_state;
-                        let rgb_vals = decode_vram_data(&vram.block0[0..16]);
-
-                        let color_img = ColorImage::from_rgb([8, 8], &rgb_vals);
-                        let img_data = ImageData::Color(Arc::new(color_img));
-                        self.test_img = img_data;
+                        self.vram_tile0 = image_data_from_vram(&vram.block0[0..16]);
+                        self.vram_tile1 = image_data_from_vram(&vram.block0[16..32]);
+                        self.vram_tile2 = image_data_from_vram(&vram.block0[32..48]);
+                        self.vram_tile3 = image_data_from_vram(&vram.block0[48..64]);
                     }
 
                     ui.label("Skip: ");
@@ -305,14 +317,6 @@ impl eframe::App for MyEguiApp {
 
                 egui::Grid::new("register_grid").min_col_width(70.).show(ui, |ui| {
                     ui.style_mut().override_font_id = Some(FontId { size: 15. , family: FontFamily::Monospace });
-
-                    fn _render_bool(b: bool) ->  impl Into<WidgetText> {
-                        if b {
-                            RichText::new("1").background_color(Color32::GRAY).color(Color32::BLACK)
-                        } else {
-                            RichText::new("0")
-                        }
-                    }
                     
                     ui.label("A");
                     ui.label(RichText::new(format!("{:#04X}", self.gb_state.cpu_state.a)).monospace());
@@ -325,10 +329,10 @@ impl eframe::App for MyEguiApp {
                             ui.label("C");
                         });
                         ui.horizontal(|ui| {
-                            ui.label(_render_bool(self.gb_state.cpu_state.f.z()));
-                            ui.label(_render_bool(self.gb_state.cpu_state.f.n()));
-                            ui.label(_render_bool(self.gb_state.cpu_state.f.h()));
-                            ui.label(_render_bool(self.gb_state.cpu_state.f.c()));
+                            ui.label(MyEguiApp::render_bool(self.gb_state.cpu_state.f.z()));
+                            ui.label(MyEguiApp::render_bool(self.gb_state.cpu_state.f.n()));
+                            ui.label(MyEguiApp::render_bool(self.gb_state.cpu_state.f.h()));
+                            ui.label(MyEguiApp::render_bool(self.gb_state.cpu_state.f.c()));
                         });
 
                         ui.style_mut().override_font_id = Some(FontId { size: 12. , family: FontFamily::Monospace });
@@ -357,7 +361,7 @@ impl eframe::App for MyEguiApp {
                     ui.label(RichText::new(format!("{:#06X}", self.gb_state.cpu_state.pc)).monospace());
                     ui.end_row();
                     ui.label("IME");
-                    ui.label(_render_bool(self.gb_state.cpu_state.ime));
+                    ui.label(MyEguiApp::render_bool(self.gb_state.cpu_state.ime));
                     ui.end_row();
 
                     //ui.style_mut().override_font_id = Some(FontId { size: 12. , family: FontFamily::Monospace });
@@ -404,7 +408,6 @@ impl eframe::App for MyEguiApp {
         egui::TopBottomPanel::bottom("bottom_panel")
             .min_height(300.)
             .show(ctx, |ui| {
-            ui.label("Bottom Panel");
             egui::ScrollArea::both().stick_to_bottom(true).hscroll(true).min_scrolled_width(1500.).show(ui, |ui| {
                 //ui.add_sized([200., 300.],
                 ui.add(
@@ -427,12 +430,51 @@ impl eframe::App for MyEguiApp {
 
             
             //ctx.tex_manager().read().alloc("test".to_owned(), img_data, TextureOptions::default());
-            let mut tex_options = TextureOptions::default();
-            tex_options.magnification = TextureFilter::Nearest;
-            let tex_handle = ctx.load_texture("test", self.test_img.clone(), tex_options);
-            let img_src = ImageSource::Texture(SizedTexture::from_handle(&tex_handle));
-            ui.add(Image::new(img_src).fit_to_exact_size([32., 32.].into()));
+            egui::Grid::new("graphics_register_grid")/*.min_col_width(70.)*/.show(ui, |ui| {
+                ui.style_mut().override_font_id = Some(FontId { size: 15. , family: FontFamily::Monospace });
+                
+                ui.label("LCDC");
+                render_u8_as_bools(ui, self.gb_state.ppu_state.lcdc);
+                ui.end_row();
+                ui.label("STAT");
+                render_u8_as_bools(ui, self.gb_state.ppu_state.stat);
+                ui.end_row();
+                ui.label("X");
+                ui.label(RichText::new(format!("{}", self.gb_state.ppu_state.line_tick)));
+                ui.label("Mode");
+                ui.label(RichText::new(format!("{}", match self.gb_state.ppu_state.stat & 0x03 {
+                    0 => "Hblank",
+                    1 => "Vblank",
+                    2 => "OAM",
+                    3 => "Pixel",
+                    _ => panic!("should not happen")
+                })));
+                ui.end_row();
+                ui.label("LY");
+                ui.label(RichText::new(format!("{}", self.gb_state.ppu_state.ly)));
+                ui.label("LYC");
+                ui.label(RichText::new(format!("{}", self.gb_state.ppu_state.lyc)));
+            });
 
+
+
+
+            ui.add_space(15.);
+            ui.horizontal(|ui| {
+                let mut tex_options = TextureOptions::default();
+                tex_options.magnification = TextureFilter::Nearest;
+                ui.add(display_img(ctx, self.vram_tile0.clone(), tex_options, "im0"));
+                ui.add(display_img(ctx, self.vram_tile1.clone(), tex_options, "im1"));
+                ui.add(display_img(ctx, self.vram_tile2.clone(), tex_options, "im2"));
+                ui.add(display_img(ctx, self.vram_tile3.clone(), tex_options, "im3"));
+            });
+
+        });
+
+        egui::TopBottomPanel::bottom("graphics2")
+            .min_height(50.)
+            .show(ctx, |ui| {
+            ui.label("FIFO Panel");
         });
 
 
@@ -448,14 +490,12 @@ impl eframe::App for MyEguiApp {
                 );
             
             });
-
-            
-        
        });
+
    }
 }
 
-fn decode_vram_data(tile_data: &[u8]) -> [u8; 64*3] {
+fn decode_vram_data_to_rgb(tile_data: &[u8]) -> [u8; 64*3] {
     if tile_data.len() != 16 {
         error!("Tile data len not matching 16");
     }
@@ -486,4 +526,30 @@ fn decode_vram_data(tile_data: &[u8]) -> [u8; 64*3] {
     }
 
     return result;
+}
+
+fn image_data_from_vram(tile_data: &[u8]) -> ImageData {
+    let rgb_vals = decode_vram_data_to_rgb(tile_data);
+    let color_img = ColorImage::from_rgb([8, 8], &rgb_vals);
+    return ImageData::Color(Arc::new(color_img));
+}
+
+fn display_img(ctx: &Context, img: ImageData, tex_options: TextureOptions, id: impl Into<String>) -> impl Widget {
+    let tex_handle = ctx.load_texture(id, img, tex_options);
+    let img_src = ImageSource::Texture(SizedTexture::from_handle(&tex_handle));
+   Image::new(img_src).fit_to_exact_size([32., 32.].into())
+}
+
+fn render_u8_as_bools(ui: &mut Ui, val: u8) {
+    ui.horizontal(|ui| {
+        ui.style_mut().spacing.item_spacing  = Vec2::new(1., 1.);
+        ui.label(MyEguiApp::render_bool((val & 0b1000_0000) > 0));
+        ui.label(MyEguiApp::render_bool((val & 0b0100_0000) > 0));
+        ui.label(MyEguiApp::render_bool((val & 0b0010_0000) > 0));
+        ui.label(MyEguiApp::render_bool((val & 0b0001_0000) > 0));
+        ui.label(MyEguiApp::render_bool((val & 0b0000_1000) > 0));
+        ui.label(MyEguiApp::render_bool((val & 0b0000_0100) > 0));
+        ui.label(MyEguiApp::render_bool((val & 0b0000_0010) > 0));
+        ui.label(MyEguiApp::render_bool((val & 0b0000_0001) > 0));     
+    });
 }

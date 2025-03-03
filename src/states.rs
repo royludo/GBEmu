@@ -1,4 +1,4 @@
-use crate::{bus::Bus, cpu::{CurrentInstruction, Freg, CPU}};
+use crate::{bus::{self, Bus}, cpu::{CurrentInstruction, Freg, CPU}, ppu::PPU};
 
 
 
@@ -113,14 +113,35 @@ impl Default for VRamState {
     }
 }
 
+#[derive(Default)]
+pub struct PPUState {
+    pub line_tick: u64,
+
+    pub ly: u8,
+    pub lcdc: u8,
+    pub stat: u8,
+    pub lyc: u8,
+}
+impl PPUState {
+    pub fn from_ppu(ppu: &PPU) -> Self {
+        return PPUState {
+            line_tick: ppu.line_tick,
+            ly: ppu.bus.borrow().direct_ppu_read(ppu, bus::LY_a),
+            lcdc: ppu.bus.borrow().direct_ppu_read(ppu, bus::LCDC_a),
+            stat: ppu.bus.borrow().direct_ppu_read(ppu, bus::STAT_a),
+            lyc: ppu.bus.borrow().direct_ppu_read(ppu, bus::LYC_a),
+        };
+    }
+}
 
 #[derive(Default)]
 pub struct GameBoyState {
     pub cpu_state: CPUState,
-    pub vram_state: VRamState
+    pub vram_state: VRamState,
+    pub ppu_state: PPUState,
 }
 impl GameBoyState {
-    pub fn new(cpu_state: CPUState, vram_state: VRamState) -> Self {
-        return GameBoyState { cpu_state, vram_state };
+    pub fn new(cpu_state: CPUState, vram_state: VRamState, ppu_state: PPUState) -> Self {
+        return GameBoyState { cpu_state, vram_state, ppu_state };
     }
 }

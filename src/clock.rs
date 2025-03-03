@@ -2,7 +2,7 @@ use std::{io::{stdin, stdout, Read, Write}, sync::mpsc::{Receiver, SyncSender}, 
 
 use log::{debug, error, info, trace, warn};
 
-use crate::{cpu::CPU, errors::InterruptSignal, ppu::PPU, states::{CPUState, GameBoyState, VRamState}};
+use crate::{cpu::CPU, errors::InterruptSignal, ppu::PPU, states::{CPUState, GameBoyState, PPUState, VRamState}};
 
 
 
@@ -197,7 +197,8 @@ impl<'a> Clock<'a> {
         self.ppu.do_work()?;
         let cpu_state = CPUState::from_cpu(&self.cpu, add_addr_watched);
         let vram_state = VRamState::from_bus(&self.cpu.bus.borrow());
-        let gameboy_state = GameBoyState::new(cpu_state, vram_state);
+        let ppu_state = PPUState::from_ppu(&self.ppu);
+        let gameboy_state = GameBoyState::new(cpu_state, vram_state, ppu_state);
         tx.send(gameboy_state);
 
         debug!("End of tick clock {}", self.tick_count);
