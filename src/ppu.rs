@@ -34,7 +34,8 @@ impl<'a> PPU<'a> {
         trace!("Start PPU BOOT");
         ppu.set_LCDC(LCDCReg::from_bits(0x91));
         ppu.set_STAT(STATReg::from_bits(0x85));
-        ppu.set_LY(144); // TODO different from normal startup value (0), but consistent with default vblank
+        //ppu.set_LY(144); // TODO different from normal startup value (0), but consistent with default vblank
+        ppu.set_LY(153); // for easier debug
 
         trace!("End PPU BOOT");
         return ppu;
@@ -108,6 +109,13 @@ impl<'a> PPU<'a> {
 
     }
 
+    fn transition_to_mode1(&mut self) {
+        let mut stat_reg = self.get_STAT();
+        stat_reg.set_mode(Mode::Mode1_Vblank.into());
+        self.set_STAT(stat_reg);
+
+    }
+
     // atomic ppu work cycle = 2 T-cycle
     pub fn do_work(&mut self) -> Result<(), InterruptSignal> {
         trace!("----- PPU -----");
@@ -141,7 +149,7 @@ impl<'a> PPU<'a> {
                 trace!("OAM entry: {:?}", oam_entry);
 
                 let obj_height: u8 = if self.get_LCDC().obj_size() {16} else {8};
-                let current_screen_y = self.get_LY() + 16;
+                let current_screen_y = ly + 16;
                 if current_screen_y >= oam_entry.y_pos && current_screen_y < oam_entry.y_pos + obj_height {
                     // object/sprite is visible
                     trace!("sprite is visible");
@@ -160,9 +168,45 @@ impl<'a> PPU<'a> {
 
                 // start FIFO
 
+                // for now, push a random color to the screen and when we get to x = 160 hblank
+                let mut screen_x = self.line_tick as i32 - 12 - 80;
+                warn!("screen_x: {}", screen_x);
+                if screen_x >= 160 {
+                    // transition
+                    self.transition_to_mode0();
+                }
+                else if screen_x >= 0 {
+                    let screen_array_index = ly as usize * 256 + screen_x as usize;
+                    self.screen[screen_array_index] = ((screen_x as u8 + ly) % 4) * 70;
+                    screen_x += 1;
+                    let screen_array_index = ly as usize * 256 + screen_x as usize;
+                    self.screen[screen_array_index] = ((screen_x as u8 + ly) % 4) * 70;
+                    warn!("screen_array_index: {}", screen_array_index);
+                    warn!("screen: {:?}", &self.screen[0..16]);
+                }
+                // if screen x negative (at start) do nothing
+
+                self.line_tick += 2;
+
+
             },
             Mode::Mode0_Hblank =>{
 
+                self.line_tick += 2;
+                if self.line_tick >= 456 {
+                    // end of line
+                    self.line_tick -= 456;
+                    if self.line_tick != 0 {
+                        error!("Potential bug here");
+                    }
+                    if ly == 143 {
+                        self.transition_to_mode1();
+                    }
+                    else {
+                        self.transition_to_mode2();
+                    }
+                    self.set_LY(ly + 1);
+                }
             },
             Mode::Mode1_Vblank =>{
 

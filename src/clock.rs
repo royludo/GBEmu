@@ -198,7 +198,8 @@ impl<'a> Clock<'a> {
         let cpu_state = CPUState::from_cpu(&self.cpu, add_addr_watched);
         let vram_state = VRamState::from_bus(&self.cpu.bus.borrow());
         let ppu_state = PPUState::from_ppu(&self.ppu);
-        let gameboy_state = GameBoyState::new(cpu_state, vram_state, ppu_state);
+        // TODO cannot send entire screen through mpsc, crashes if not in --release mode
+        let gameboy_state = GameBoyState::new(cpu_state, vram_state, ppu_state, self.ppu.screen);
         tx.send(gameboy_state);
 
         debug!("End of tick clock {}", self.tick_count);

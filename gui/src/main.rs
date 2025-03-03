@@ -4,7 +4,7 @@ use egui::{epaint::TextureManager, load::SizedTexture, vec2, Color32, ColorImage
 use egui_file::FileDialog;
 use log_console::MessageSenderLog;
 use opcode_parser::parse_opcode_file;
-use log::{error, info, trace, Level, LevelFilter};
+use log::{error, info, trace, warn, Level, LevelFilter};
 use simplelog::{Color, ColorChoice, CombinedLogger, Config, ConfigBuilder, TermLogger, TerminalMode, WriteLogger};
 use GBEmu::{bus::{Bus, InterruptHandlers}, cartridge::Cart, clock::{self, Clock}, cpu::CPU, ppu::PPU, states::{GameBoyState, MemChunk}};
 use std::{
@@ -480,16 +480,24 @@ impl eframe::App for MyEguiApp {
 
         egui::CentralPanel::default().show(ctx, |ui| {
 
-            ui.horizontal(|ui| {
-                ui.put(
-                    Rect {
-                        min: Pos2 { x: 0.0, y: 0.0 },
-                        max: Pos2 { x: 250.0, y: 100.0 },
-                    },
-                    egui::Label::new("Screen"),
-                );
+            let color_img = ColorImage::from_gray([256, 256], &self.gb_state.screen);
+            let screen_img_data = ImageData::Color(Arc::new(color_img));
+            let mut tex_options = TextureOptions::default();
+            tex_options.magnification = TextureFilter::Nearest;
+            let tex_handle = ctx.load_texture("screen", screen_img_data, tex_options);
+            let img_src = ImageSource::Texture(SizedTexture::from_handle(&tex_handle));
+
+            let screen_size = 512.;
+            //ui.horizontal(|ui| {
+            ui.add(
+                /*Rect {
+                    min: Pos2 { x: 0.0, y: 0.0 },
+                    max: Pos2 { x: screen_size, y: screen_size },
+                },*/
+                Image::new(img_src).fit_to_exact_size([screen_size, screen_size].into()),
+            );
             
-            });
+            //});
        });
 
    }
@@ -537,7 +545,7 @@ fn image_data_from_vram(tile_data: &[u8]) -> ImageData {
 fn display_img(ctx: &Context, img: ImageData, tex_options: TextureOptions, id: impl Into<String>) -> impl Widget {
     let tex_handle = ctx.load_texture(id, img, tex_options);
     let img_src = ImageSource::Texture(SizedTexture::from_handle(&tex_handle));
-   Image::new(img_src).fit_to_exact_size([32., 32.].into())
+    Image::new(img_src).fit_to_exact_size([32., 32.].into())
 }
 
 fn render_u8_as_bools(ui: &mut Ui, val: u8) {

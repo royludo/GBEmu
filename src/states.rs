@@ -134,14 +134,23 @@ impl PPUState {
     }
 }
 
-#[derive(Default)]
 pub struct GameBoyState {
     pub cpu_state: CPUState,
     pub vram_state: VRamState,
     pub ppu_state: PPUState,
+    pub screen: [u8; 256*256],
+}
+impl Default for GameBoyState {
+    fn default() -> Self {
+        Self { 
+            cpu_state: Default::default(), 
+            vram_state: Default::default(), 
+            ppu_state: Default::default(), 
+            screen: [0; 256*256] }
+    }
 }
 impl GameBoyState {
-    pub fn new(cpu_state: CPUState, vram_state: VRamState, ppu_state: PPUState) -> Self {
-        return GameBoyState { cpu_state, vram_state, ppu_state };
+    pub fn new(cpu_state: CPUState, vram_state: VRamState, ppu_state: PPUState, screen: [u8; 256*256]) -> Self {
+        return GameBoyState { cpu_state, vram_state, ppu_state, screen };
     }
 }
