@@ -214,11 +214,23 @@ pub struct STATReg { // 0xFF41
     pub unused: bool,
 }
 
+#[derive(Debug, Clone)]
+pub enum GBInterrupt {
+    // with associated handler address
+    Vblank  = 0x0040,
+    Stat    = 0x0048,
+    Timer   = 0x0050,
+    Serial  = 0x0058,
+    Joypad  = 0x0060
+}
+
+
 pub const VRAM_start_a  : u16 = 0x8000;
 pub const VRAM_end_a    : u16 = 0x9FFF;
 pub const OAM_start_a   : u16 = 0xFE00;
 pub const OAM_end_a     : u16 = 0xFE9F;
 
+pub const IF_a          : u16 = 0xFF0F; // set by PPU or other sources
 pub const LCDC_a        : u16 = 0xFF40;
 pub const STAT_a        : u16 = 0xFF41;
 pub const SCY_a         : u16 = 0xFF42;
@@ -226,3 +238,4 @@ pub const SCX_a         : u16 = 0xFF43;
 pub const LY_a          : u16 = 0xFF44;
 pub const LYC_a         : u16 = 0xFF45;
 pub const DMA_a         : u16 = 0xFF46;
+pub const IE_a          : u16 = 0xFFFF; // set by CPU when wanting to trigger

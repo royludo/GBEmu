@@ -3,7 +3,7 @@ use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use bitfield_struct::bitfield;
 use log::{error, trace, warn};
 
-use crate::{bus::{self, Bus, LCDCReg, STATReg}, errors::InterruptSignal, pixel_ops::{PixelFIFO, PixelFetcher}};
+use crate::{bus::{self, Bus, IF_a, LCDCReg, STATReg}, errors::InterruptSignal, pixel_ops::{PixelFIFO, PixelFetcher}};
 
 
 #[derive(Debug)]
@@ -15,6 +15,7 @@ pub struct PPU<'a> {
     pub object_fifo: PixelFIFO<'a>,
     pub background_fifo: PixelFIFO<'a>,
     pub pixel_fetcher: PixelFetcher<'a>,
+    pub stat_interrupt_line: bool,
 }
 
 impl<'a> PPU<'a> {
@@ -27,6 +28,7 @@ impl<'a> PPU<'a> {
             object_fifo: PixelFIFO::new(bus),
             background_fifo: PixelFIFO::new(bus),
             pixel_fetcher: PixelFetcher::new(bus),
+            stat_interrupt_line: false,
          };
 
         // BOOT
@@ -36,6 +38,7 @@ impl<'a> PPU<'a> {
         ppu.set_STAT(STATReg::from_bits(0x85));
         //ppu.set_LY(144); // TODO different from normal startup value (0), but consistent with default vblank
         ppu.set_LY(153); // for easier debug
+        //ppu.set_LY(0);
 
         trace!("End PPU BOOT");
         return ppu;
@@ -114,6 +117,42 @@ impl<'a> PPU<'a> {
         stat_reg.set_mode(Mode::Mode1_Vblank.into());
         self.set_STAT(stat_reg);
 
+        let mut IF_reg = self.bus.borrow().direct_ppu_read(&self, bus::IF_a);
+        IF_reg = IF_reg | 0b0000_0001;
+        self.bus.borrow_mut().direct_ppu_write(&self, bus::IF_a, IF_reg);
+    }
+
+    /*
+        see also https://www.reddit.com/r/EmuDev/comments/aihkvs
+        compare the STAT condition bits to the state of the stat line
+        if stat line transition from false to true, fire interrupt
+     */
+    fn fire_stat_interrupt(&mut self) -> bool {
+
+        let stat = self.get_STAT();
+        //let mut or_result = stat.mode0_int_select() || stat.mode1_int_select() || stat.mode2_int_select(); // TODO wrong, check if in mode
+        let mut or_result = false;
+        if stat.mode0_int_select() {
+            or_result |= stat.mode() == 0;
+        }
+        if stat.mode1_int_select() {
+            or_result |= stat.mode() == 1;
+        }
+        if stat.mode2_int_select() {
+            or_result |= stat.mode() == 2;
+        }
+        if stat.lyc_int_select() {
+            or_result |= stat.lyc_eq_ly();
+        }
+
+        if self.stat_interrupt_line == false && or_result {
+            self.stat_interrupt_line = true;
+            return true;
+        }
+        else {
+            self.stat_interrupt_line = or_result;
+            return false;
+        }
     }
 
     // atomic ppu work cycle = 2 T-cycle
@@ -177,10 +216,10 @@ impl<'a> PPU<'a> {
                 }
                 else if screen_x >= 0 {
                     let screen_array_index = ly as usize * 256 + screen_x as usize;
-                    self.screen[screen_array_index] = ((screen_x as u8 + ly) % 4) * 70;
+                    self.screen[screen_array_index] = (((screen_x as u32 + ly as u32) % 4) * 70) as u8;
                     screen_x += 1;
                     let screen_array_index = ly as usize * 256 + screen_x as usize;
-                    self.screen[screen_array_index] = ((screen_x as u8 + ly) % 4) * 70;
+                    self.screen[screen_array_index] = (((screen_x as u32 + ly as u32) % 4) * 70) as u8;
                     warn!("screen_array_index: {}", screen_array_index);
                     warn!("screen: {:?}", &self.screen[0..16]);
                 }
@@ -230,6 +269,12 @@ impl<'a> PPU<'a> {
         }
 
         self.update_lyc_eq_ly();
+        if self.fire_stat_interrupt() {
+            // set LCD bit from IF
+            let mut IF_reg = self.bus.borrow().direct_ppu_read(&self, bus::IF_a);
+            IF_reg = IF_reg | 0b0000_0010;
+            self.bus.borrow_mut().direct_ppu_write(&self, bus::IF_a, IF_reg);
+        }
         
         
         Ok(())

@@ -2,7 +2,7 @@ use std::{cell::RefCell, collections::VecDeque, fmt::Display, rc::Rc, u16};
 
 use bitfield_struct::bitfield;
 use log::{debug, error, trace};
-use crate::{bus::Bus, cpu_arithmetic::*, errors::InterruptSignal};
+use crate::{bus::{self, Bus, GBInterrupt, IF_a}, cpu_arithmetic::*, errors::InterruptSignal};
 use opcode_parser::{Opcode, OpcodeFile};
 
 /*
@@ -316,8 +316,47 @@ impl<'a> CPU<'a> {
                 self.ei_after_next_instr = false;
             }
 
-            trace!("Fetch instructions infos");
+            // interrupt check should be done here, happen in parallel to fetch
+            // then do equivalent to RST -> interrupt handler address
+            // see https://www.reddit.com/r/EmuDev/comments/1eklgl3/comment/lgm925x
+            // in fact, here the cpu has to choose between normal instruction processing
+            // or interrupt handling
+            if self.ime {
+                let and_result = self.bus.borrow().mem_read(bus::IE_a)? & self.bus.borrow().mem_read(bus::IF_a)?;
+                if and_result > 0 {
+                    trace!("Interrupt triggered");
+                    // interrupt needs to be handled in order of priority (lo bit to hi)
+                    let int_type = if and_result & 0b0000_0001 > 0 {
+                        GBInterrupt::Vblank
+                    }
+                    else if and_result & 0b0000_0010 > 0 {
+                        GBInterrupt::Stat
+                    }
+                    else if and_result & 0b0000_0100 > 0 {
+                        GBInterrupt::Timer
+                    }
+                    else if and_result & 0b0000_1000 > 0 {
+                        GBInterrupt::Serial
+                    }
+                    else if and_result & 0b0001_0000 > 0 {
+                        GBInterrupt::Joypad
+                    }
+                    else {
+                        panic!("IF & IE produced unexpected value: {}", and_result);
+                    };
+                    let micro_ops = self.handle_interrupt(int_type)?;
+                    debug!("MicroOps: {:?}", micro_ops);
+                    assert!(micro_ops.len() > 0, "MicroOp vec cannot be empty, should at least contain TickClock micro instruction");
+                    for op in micro_ops {
+                        self.micro_op_queue.push_back(op);
+                    }
+                    self.resolve_micro_op_queue()?;
+                    debug!("{}", self);
+                    return Ok(());
+                }
+            }
 
+            trace!("Fetch instructions infos");
             let instr = self.bus.borrow().mem_read(self.pc)?;
 
             if instr == 0xCB && !self.current_is_cb_prefixed {
@@ -1690,6 +1729,54 @@ impl<'a> CPU<'a> {
             self.bus.borrow().memory[self.pc as usize + 3],
 
         )
+    }
+
+    pub fn handle_interrupt(&mut self, int: GBInterrupt) -> Result<Vec<MicroOp>, InterruptSignal> {
+        trace!("Handle interrupt type: {:?}", int);
+        self.ime = false;
+        // reset corresponding IF flag
+        let mut IF_reg = self.bus.borrow().mem_read(bus::IF_a)?;
+        match int {
+            GBInterrupt::Vblank => {
+                IF_reg &= !0b0000_0001;
+            },
+            GBInterrupt::Stat => {
+                IF_reg &= !0b0000_0010;
+            },
+            GBInterrupt::Timer => {
+                IF_reg &= !0b0000_0100;
+            },
+            GBInterrupt::Serial => {
+                IF_reg &= !0b0000_1000;
+            },
+            GBInterrupt::Joypad => {
+                IF_reg &= !0b0001_0000;
+            },
+        }
+        self.bus.borrow_mut().mem_write(bus::IF_a, IF_reg)?;
+
+        // make call to handler = RST to interrupt handler address
+        // should take 5 M-cycles
+        // again see https://www.reddit.com/r/EmuDev/comments/1eklgl3/comment/lgm925x
+
+        trace!("Call addr: {:#04X}", int.clone() as u16);
+        self.instr_additional_bytes.push(int as u8);
+        self.instr_additional_bytes.push(0x00);
+        let micro_ops = vec![
+            MicroOp::TickClock,
+            MicroOp::DecSP,
+            MicroOp::TickClock,
+            MicroOp::CopyCurrentPCAddrPartToSPAddr(1),
+            MicroOp::DecSP,
+            MicroOp::TickClock,
+            MicroOp::CopyCurrentPCAddrPartToSPAddr(0),
+            MicroOp::JumpAtBuffered16bitAddr,
+            MicroOp::ClearInternalBuffer,
+            MicroOp::TickClock,
+            MicroOp::TickClock, // one more cycle than normal RST
+        ];
+
+        Ok(micro_ops)
     }
 
 

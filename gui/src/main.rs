@@ -360,6 +360,13 @@ impl eframe::App for MyEguiApp {
                     ui.end_row();
                     ui.label("IME");
                     ui.label(MyEguiApp::render_bool(self.gb_state.cpu_state.ime));
+                    ui.label("IE");
+                    ui.label(RichText::new(format!("{:010b}", self.gb_state.cpu_state.ie_reg)).monospace());
+                    ui.end_row();
+                    ui.label("");
+                    ui.label("");
+                    ui.label("IF");
+                    ui.label(RichText::new(format!("{:010b}", self.gb_state.cpu_state.if_reg)).monospace());
                     ui.end_row();
 
                     //ui.style_mut().override_font_id = Some(FontId { size: 12. , family: FontFamily::Monospace });
