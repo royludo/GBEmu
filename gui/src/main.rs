@@ -6,7 +6,7 @@ use log_console::MessageSenderLog;
 use opcode_parser::parse_opcode_file;
 use log::{error, info, trace, warn, Level, LevelFilter};
 use simplelog::{Color, ColorChoice, CombinedLogger, Config, ConfigBuilder, TermLogger, TerminalMode, WriteLogger};
-use GBEmu::{bus::{Bus, InterruptHandlers}, cartridge::Cart, clock::{self, Clock}, cpu::CPU, ppu::PPU, states::{GameBoyState, MemChunk}};
+use GBEmu::{bus::{Bus, InterruptHandlers}, cartridge::Cart, clock::{self, Clock}, cpu::CPU, ppu::PPU, states::{GameBoyState, MemChunk}, timers::Timers};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -77,6 +77,7 @@ fn main() {
         let bus_cell = Rc::new(RefCell::new(bus));
         let mut cpu = CPU::new(&bus_cell, &opcode_file);
         let mut ppu = PPU::new(&bus_cell);
+        let mut timers = Timers::new(&bus_cell);
         //cpu.tick();
         println!("{}", cpu.f);
         //cpu.f = Freg::from(u8::from(0b01100010));
@@ -90,7 +91,7 @@ fn main() {
         cpu.write_hl(0x109);*/
         
         //let mut clock = Clock::new(clock::ClockMode::MessagePassingStep, &mut cpu);
-        let mut clock = Clock::new(clock::ClockMode::MessagePassingStep, &mut cpu, &mut ppu);
+        let mut clock = Clock::new(clock::ClockMode::MessagePassingStep, &mut cpu, &mut ppu, &mut timers);
         clock.start(Some(sender_cpustate), Some(rx_clocksignal));
     });
 
@@ -363,8 +364,8 @@ impl eframe::App for MyEguiApp {
                     ui.label("IE");
                     ui.label(RichText::new(format!("{:010b}", self.gb_state.cpu_state.ie_reg)).monospace());
                     ui.end_row();
-                    ui.label("");
-                    ui.label("");
+                    ui.label("TIMA");
+                    ui.label(RichText::new(format!("{:#04X}", self.gb_state.cpu_state.tima_reg)).monospace());
                     ui.label("IF");
                     ui.label(RichText::new(format!("{:010b}", self.gb_state.cpu_state.if_reg)).monospace());
                     ui.end_row();

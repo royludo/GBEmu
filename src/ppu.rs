@@ -40,6 +40,9 @@ impl<'a> PPU<'a> {
         ppu.set_LY(153); // for easier debug
         //ppu.set_LY(0);
 
+        ppu.bus.borrow_mut().direct_ppu_write(&ppu, bus::IF_a, 0xE1);
+        ppu.bus.borrow_mut().direct_ppu_write(&ppu, bus::IE_a, 0x00);
+
         trace!("End PPU BOOT");
         return ppu;
     }

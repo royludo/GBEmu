@@ -4,18 +4,28 @@ use log::{trace, Level, LevelFilter};
 use opcode_parser::parse_opcode_file;
 use simplelog::{Color, ColorChoice, Config, ConfigBuilder, TermLogger, TerminalMode};
 
-use GBEmu::{bus::{Bus, InterruptHandlers}, cartridge::Cart, clock::{self, Clock}, cpu::{self, CPU}, ppu::PPU};
+use GBEmu::{bus::{Bus, InterruptHandlers}, cartridge::Cart, clock::{self, Clock}, cpu::{self, CPU}, ppu::PPU, timers::Timers};
 
 const blargg1: &str = "01-special";
+const blargg2: &str = "02-interrupts";
 const blargg3: &str = "03-op sp,hl";
 const blargg4: &str = "04-op r,imm";
 const blargg5: &str = "05-op rp";
 const blargg6: &str = "06-ld r,r";
-const blargg7: &str = "07-jr,jp,call,ret,rst";
+const blargg7: &str = "07-jr,jp,call,ret,rst"; // infinite loop because RST cannot be tested
 const blargg8: &str = "08-misc instrs";
 const blargg9: &str = "09-op r,r";
 const blargg10: &str = "10-bit ops";
 const blargg11: &str = "11-op a,(hl)";
+
+const blargg_interrupt_time: &str = "interrupt_time"; // ?
+const blargg_instr_timing: &str = "instr_timing";
+
+const blargg_mem_timing1: &str = "01-read_timing";
+const blargg_mem_timing2: &str = "02-write_timing";
+const blargg_mem_timing3: &str = "03-modify_timing";
+
+
 
 fn main() {
     println!("Hello, world!");
@@ -30,7 +40,7 @@ fn main() {
     ).unwrap();
 
     //let cart = Cart::load_file("C:\\Jeux\\emulation\\GB\\Tetris (World) (Rev 1).gb".to_owned());
-    let mut cartridge_path = PathBuf::new().join(".\\").join("blargg_roms").join(blargg7);
+    let mut cartridge_path = PathBuf::new().join(".\\").join("blargg_roms").join(blargg_mem_timing3);
     cartridge_path.set_extension("gb");
     println!("{:?}", cartridge_path.as_os_str());
     let cart = Cart::load_file(cartridge_path.as_os_str());
@@ -55,6 +65,7 @@ fn main() {
     let bus_cell = Rc::new(RefCell::new(bus));
     let mut cpu = CPU::new(&bus_cell, &opcode_file);
     let mut ppu = PPU::new(&bus_cell);
+    let mut timers = Timers::new(&bus_cell);
     //cpu.tick();
     println!("{}", cpu.f);
     //cpu.f = Freg::from(u8::from(0b01100010));
@@ -67,7 +78,7 @@ fn main() {
     cpu.c = 0x01;
     cpu.write_hl(0x109);*/
     //let mut clock = Clock::new(clock::ClockMode::Step, &mut cpu);
-    let mut clock = Clock::new(clock::ClockMode::Step, &mut cpu, &mut ppu);
+    let mut clock = Clock::new(clock::ClockMode::Step, &mut cpu, &mut ppu, &mut timers);
     clock.start(None, None);
 }
 

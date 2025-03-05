@@ -27,6 +27,7 @@ pub struct CPUState {
     pub ime: bool,
     pub ie_reg: u8,
     pub if_reg: u8,
+    pub tima_reg: u8,
 
     pub buffer: Vec<u8>,
     pub current_instr: CurrentInstruction,
@@ -53,6 +54,7 @@ impl CPUState {
             ime: cpu.ime,
             ie_reg: cpu.bus.borrow().memory[bus::IE_a as usize],
             if_reg: cpu.bus.borrow().memory[bus::IF_a as usize],
+            tima_reg: cpu.bus.borrow().memory[bus::TIMA_a as usize],
 
             buffer: cpu.instr_additional_bytes.clone(),
             current_instr: cpu.current_instr.clone(),

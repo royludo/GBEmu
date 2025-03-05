@@ -99,6 +99,11 @@ impl Bus {
                 }
                 Ok(())
             }
+            else if addr == DIV_a {
+                // writing anything resets register to 0
+                self.memory[addr as usize] = 0;
+                Ok(())
+            }
             else { // valid writable address
                 if self.is_OAM_locked && addr >= OAM_start_a  && addr <= OAM_end_a {
                     // writing to OAM while it is locked, do nothing
@@ -242,6 +247,11 @@ pub const VRAM_start_a  : u16 = 0x8000;
 pub const VRAM_end_a    : u16 = 0x9FFF;
 pub const OAM_start_a   : u16 = 0xFE00;
 pub const OAM_end_a     : u16 = 0xFE9F;
+
+pub const DIV_a         : u16 = 0xFF04;
+pub const TIMA_a        : u16 = 0xFF05;
+pub const TMA_a         : u16 = 0xFF06;
+pub const TAC_a         : u16 = 0xFF07;
 
 pub const IF_a          : u16 = 0xFF0F; // set by PPU or other sources
 pub const LCDC_a        : u16 = 0xFF40;

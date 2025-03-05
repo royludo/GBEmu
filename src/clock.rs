@@ -2,7 +2,7 @@ use std::{io::{stdin, stdout, Read, Write}, sync::mpsc::{Receiver, SyncSender}, 
 
 use log::{debug, error, info, trace, warn};
 
-use crate::{cpu::CPU, errors::InterruptSignal, ppu::PPU, states::{CPUState, GameBoyState, PPUState, VRamState}};
+use crate::{cpu::CPU, errors::InterruptSignal, ppu::PPU, states::{CPUState, GameBoyState, PPUState, VRamState}, timers::Timers};
 
 
 
@@ -21,13 +21,14 @@ pub struct Clock<'a> {
     pub tick_count: u64,
     pub mode: ClockMode,
     pub cpu: &'a mut CPU<'a>,
-    pub ppu: &'a mut PPU<'a>
+    pub ppu: &'a mut PPU<'a>,
+    pub timers: &'a mut Timers<'a>,
 
 }
 
 impl<'a> Clock<'a> {
-    pub fn new(mode: ClockMode, cpu: &'a mut CPU<'a>, ppu: &'a mut PPU<'a>) -> Self {
-        return Clock{tick_count: 0, mode, cpu, ppu};
+    pub fn new(mode: ClockMode, cpu: &'a mut CPU<'a>, ppu: &'a mut PPU<'a>, timers: &'a mut Timers<'a>) -> Self {
+        return Clock{tick_count: 0, mode, cpu, ppu, timers};
     }
 
     pub fn start(&mut self, tx: Option<SyncSender<GameBoyState>>, rx: Option<Receiver<(u16, u64)>>) {
@@ -140,7 +141,11 @@ impl<'a> Clock<'a> {
         //let op_result = self.cpu.do_work();
         self.cpu.do_work()?;
         self.ppu.do_work()?;
+        self.timers.do_work()?;
+        self.timers.do_work()?;
         self.ppu.do_work()?;
+        self.timers.do_work()?;
+        self.timers.do_work()?;
 
         // update cpu state accordingly
         /*self.cpu.pc += op_result.incr_pc as u16;
@@ -183,7 +188,11 @@ impl<'a> Clock<'a> {
             debug!("Tick clock {}", self.tick_count);
             self.cpu.do_work()?;
             self.ppu.do_work()?;
+            self.timers.do_work()?;
+            self.timers.do_work()?;
             self.ppu.do_work()?;
+            self.timers.do_work()?;
+            self.timers.do_work()?;
 
             debug!("End of tick clock {}", self.tick_count);
             trace!("=========================================================");
@@ -194,7 +203,11 @@ impl<'a> Clock<'a> {
         debug!("Tick clock {}", self.tick_count);
         self.cpu.do_work()?;
         self.ppu.do_work()?;
+        self.timers.do_work()?;
+        self.timers.do_work()?;
         self.ppu.do_work()?;
+        self.timers.do_work()?;
+        self.timers.do_work()?;
         let cpu_state = CPUState::from_cpu(&self.cpu, add_addr_watched);
         let vram_state = VRamState::from_bus(&self.cpu.bus.borrow());
         let ppu_state = PPUState::from_ppu(&self.ppu);
