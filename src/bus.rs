@@ -86,6 +86,19 @@ impl Bus {
                 warn!("Trying to write to LY at {:#06X}", addr);
                 Ok(())
             }
+            else if addr == STAT_a {
+                // some of the bits or read-only
+                let stat = self.memory[addr as usize];
+                let mask = 0b1111_1000;
+                let new_stat = (stat & !mask) | (val & mask);
+                self.memory[addr as usize] = new_stat;
+                if let Some(handler) = self.interrupt_handlers.write_content_interrupt {
+                    if handler(new_stat) {
+                        return Err(InterruptSignal::WriteToAddress(addr));
+                    }
+                }
+                Ok(())
+            }
             else { // valid writable address
                 if self.is_OAM_locked && addr >= OAM_start_a  && addr <= OAM_end_a {
                     // writing to OAM while it is locked, do nothing

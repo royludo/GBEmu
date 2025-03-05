@@ -200,6 +200,11 @@ pub struct CPU<'a> {
 
     // flag used with EI that takes effect only after the following instruction
     pub ei_after_next_instr: bool,
+
+    pub is_halted: bool,
+    // this flag remembers if halt was triggered with interrupt pending, creating halt bug
+    // TODO maybe implement halt bug behavior
+    pub trigger_halt_bug: bool,
 }
 
 impl<'a> Display for CPU<'a> {
@@ -235,6 +240,8 @@ impl<'a> CPU<'a> {
             instr_additional_bytes: vec![],
             current_is_cb_prefixed: false,
             ei_after_next_instr: false,
+            is_halted: false,
+            trigger_halt_bug: false,
         };
 
         // BOOT
@@ -321,10 +328,13 @@ impl<'a> CPU<'a> {
             // see https://www.reddit.com/r/EmuDev/comments/1eklgl3/comment/lgm925x
             // in fact, here the cpu has to choose between normal instruction processing
             // or interrupt handling
-            if self.ime {
-                let and_result = self.bus.borrow().mem_read(bus::IE_a)? & self.bus.borrow().mem_read(bus::IF_a)?;
-                if and_result > 0 {
-                    trace!("Interrupt triggered");
+            trace!("Check for pending interrupts");
+            let and_result = self.bus.borrow().mem_read(bus::IE_a)? & self.bus.borrow().mem_read(bus::IF_a)?;
+            if and_result > 0 {
+                trace!("Interrupt is pending");
+                if self.ime {
+                    trace!("Interrupt should be handled");
+                    
                     // interrupt needs to be handled in order of priority (lo bit to hi)
                     let int_type = if and_result & 0b0000_0001 > 0 {
                         GBInterrupt::Vblank
@@ -351,9 +361,23 @@ impl<'a> CPU<'a> {
                         self.micro_op_queue.push_back(op);
                     }
                     self.resolve_micro_op_queue()?;
+
+                    // wake up from halt after handling interrupt
+                    self.is_halted = false;
+
                     debug!("{}", self);
                     return Ok(());
                 }
+
+                // halt was executed without IME set, wake up from halt without handling interrupt
+                self.is_halted = false;
+            }
+
+            // while in halt mode do nothing
+            // if coming out of halt, then flag is reset at this point
+            if self.is_halted {
+                trace!("Is halt");
+                return Ok(());
             }
 
             trace!("Fetch instructions infos");
@@ -682,8 +706,13 @@ impl<'a> CPU<'a> {
         else if instr & 0b1100_0000 == 0x40 { // block 1
             trace!("LD block");
             if instr == 0x76 {
-                // TODO special case, LD [hl] [hl] gives HALT
-                error!("HALT");
+                // special case, LD [hl] [hl] gives HALT
+                self.is_halted = true;
+
+                // check if an interrupt is pending and IME not set when halting, as it triggers the halt bug
+                let and_result = self.bus.borrow().memory[bus::IE_a as usize] & self.bus.borrow().memory[bus::IF_a as usize];
+                self.trigger_halt_bug = and_result > 0 && !self.ime;
+                
                 return vec![MicroOp::Itik];
             }
             else {
