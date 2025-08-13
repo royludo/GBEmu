@@ -102,6 +102,13 @@ impl<'a> PPU<'a> {
         self.object_fifo.fifo.clear();
         self.background_fifo.fifo.clear();
 
+        // start FIFO
+        self.pixel_fetcher.start_line(
+            self.get_LY(),
+            self.bus.borrow().direct_ppu_read(&self, bus::SCX_a),
+            self.bus.borrow().direct_ppu_read(&self, bus::SCY_a),
+        );
+
     }
 
     fn transition_to_mode0(&mut self) {
@@ -208,7 +215,7 @@ impl<'a> PPU<'a> {
             },
             Mode::Mode3_Pixel => {
 
-                // start FIFO
+                self.pixel_fetcher.do_work();
 
                 // for now, push a random color to the screen and when we get to x = 160 hblank
                 let mut screen_x = self.line_tick as i32 - 12 - 80;

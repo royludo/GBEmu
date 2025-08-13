@@ -59,7 +59,7 @@ fn main() {
     //clock.start(Some(sender_cpustate), Some(rx_clocksignal));
     let handler = thread::spawn(move || {
 
-        let cart = Cart::load_file("C:\\Jeux\\emulation\\GB\\Tetris (World) (Rev 1).gb".to_owned());
+        let cart = Cart::load_file("C:\\Jeux\\emulation\\GB\\Dr. Mario (World) (Rev 1).gb".to_owned());
         //let cart = Cart::load_file(r"C:\Programmation\Rust\GBEmu\blargg_roms\07-jr,jp,call,ret,rst.gb".to_owned());
         //println!("{:?}", cart);
         println!("{:02X?}", &cart.bytes[0x00..0x10]);
